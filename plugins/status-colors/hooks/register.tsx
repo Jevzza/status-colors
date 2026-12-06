@@ -289,9 +289,9 @@ export const register: Register = on => {
 		const isBlocked = wasDenied || SAYS_BLOCKED.test(e.answer)
 		if (hitUsageLimit) await set($, 'usage')
 		else if (e.reason === 'error' || e.reason === 'refusal') await set($, 'error')
-		else if (isBlocked) await set($, 'blocked')
-		// A question still wins over testing: it waits on an answer.
+		// A question wins over blocked and testing: it waits on an answer.
 		else if (endsWithQuestion(e.answer)) await set($, 'question')
+		else if (isBlocked) await set($, 'blocked')
 		else if (asksForTesting) await set($, 'testing')
 		// A reply to another session is not news for you.
 		else if (isPeerTurn) await set($, 'inactive')

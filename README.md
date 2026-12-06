@@ -71,7 +71,7 @@ Already inside a Claude Code chat in the terminal? Type this instead, then `/rel
 
 Rules worth knowing:
 
-- A question always wins over "Ready for User Testing".
+- A question always wins over "Blocked" and "Ready for User Testing".
 - Green, cyan and magenta pulse for two minutes when they first appear. Click the strip to mark them seen (in VS Code, the ✓ beside it); it goes to Inactive.
 - A Ready that nobody touches for an hour turns Inactive by itself.
 - A turn that ends with `git push` goes straight to Inactive, since there is nothing left to read.
@@ -85,7 +85,7 @@ The plugin only watches what happens in the session. It changes nothing, collect
 - **Waiting:** the turn ended with a build, compile check, test run, subagent or workflow still running in the background.
 - **Review:** the turn ended with a launched program still running that is not a build: a Windows `.exe`, a macOS `.app` opened with `open`, or a Linux AppImage.
 - **Waiting on Session:** the turn sent a message to another session, and no reply has arrived yet. A message containing "no reply needed" waits on nothing.
-- **Blocked:** a tool call was refused by the permission check this turn, or the reply says the work cannot go on without you.
+- **Blocked:** a tool call was refused by the permission check this turn, or the reply says the work cannot go on without you, and the reply does not end in a question.
 
 ## Update or remove
 
