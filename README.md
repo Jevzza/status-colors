@@ -5,6 +5,8 @@
 <p align="center"><b>See at a glance which of your Claude Code sessions needs you.</b><br>
 A colour-coded status strip for every session: working, ready, asking a question, waiting, blocked, or holding something for you to test.</p>
 
+<p align="center"><img src="assets/banner.png" alt="Five Claude Code sessions side by side, each with its Status strip: Ready, Inactive, Waiting, Working and Blocked"></p>
+
 ## Install
 
 Pick the one you use. Install once per computer: it then shows in the desktop app, VS Code and the terminal alike.
