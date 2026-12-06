@@ -152,10 +152,14 @@ const stripe = (side: number, index: number, color: string, pulseSeconds: number
 	return `<polygon points="${points}" fill="${color}" fill-opacity="${HATCH_OPACITY}">${pulse}</polygon>`
 }
 
-const hatchedStrip = (look: Look, pulseSeconds: number) => {
+// Bold 11px monospace with 1.4px tracking runs about 8px a letter.
+const plateWidthOf = (word: string) => word.length * 8 + 28
+
+// The strip's drawing, lying flat: `length` "100%" fills the pane's width; a
+// number of pixels is used for the upright strip, which turns this on its side.
+const flatStrip = (look: Look, pulseSeconds: number, length: string, centre: string) => {
 	const word = look.label.toUpperCase()
-	// Bold 11px monospace with 1.4px tracking runs about 8px a letter.
-	const plateWidth = word.length * 8 + 28
+	const plateWidth = plateWidthOf(word)
 	const ground = darken(look.color, 0.85)
 	let left = ''
 	let right = ''
@@ -164,18 +168,40 @@ const hatchedStrip = (look: Look, pulseSeconds: number) => {
 		right += stripe(1, index, look.color, pulseSeconds)
 	}
 	return (
-		`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${STRIP_HEIGHT}">` +
-		`<rect width="100%" height="100%" fill="${ground}"/>` +
-		`<svg x="50%" y="0" overflow="visible">` +
+		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="${ground}"/>` +
+		`<svg x="${centre}" y="0" overflow="visible">` +
 		`<defs><clipPath id="left"><rect x="-2000" width="2000" height="${STRIP_HEIGHT}"/></clipPath>` +
 		`<clipPath id="right"><rect width="2000" height="${STRIP_HEIGHT}"/></clipPath></defs>` +
 		`<g clip-path="url(#left)">${left}</g><g clip-path="url(#right)">${right}</g></svg>` +
 		// Half of a 3px stroke on the edge is clipped, leaving a 1.5px border.
-		`<rect width="100%" height="100%" fill="none" stroke="${look.color}" stroke-width="3"/>` +
-		`<svg x="50%" y="0" overflow="visible">` +
+		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="none" stroke="${look.color}" stroke-width="3"/>` +
+		`<svg x="${centre}" y="0" overflow="visible">` +
 		`<rect x="${-plateWidth / 2}" y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
 		`<text x="0" y="${STRIP_HEIGHT / 2}" text-anchor="middle" dominant-baseline="central" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${look.wordColor ?? '#e6e6e6'}">${word}</text>` +
-		'</svg></svg>'
+		'</svg>'
+	)
+}
+
+const hatchedStrip = (look: Look, pulseSeconds: number) =>
+	`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${STRIP_HEIGHT}">` +
+	flatStrip(look, pulseSeconds, '100%', '50%') +
+	'</svg>'
+
+// Hatch shown above and below the word on the upright strip.
+const UPRIGHT_HATCH_LENGTH = 140
+
+// How tall the upright strip is for a word.
+const uprightLength = (look: Look) => plateWidthOf(look.label) + 2 * UPRIGHT_HATCH_LENGTH
+
+// The same strip stood on end, the word reading bottom to top: for a pane the
+// app has put in a column of its own, so the column can be dragged narrow.
+const uprightStrip = (look: Look, pulseSeconds: number) => {
+	const length = uprightLength(look)
+	return (
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${STRIP_HEIGHT}" height="${length}">` +
+		`<g transform="translate(0 ${length}) rotate(-90)">` +
+		flatStrip(look, pulseSeconds, `${length}`, `${length / 2}`) +
+		'</g></svg>'
 	)
 }
 
@@ -329,6 +355,21 @@ export const register: Register = on => {
 			const pulseSeconds = PULSING_STATES.includes(current)
 				? Math.max(0, Math.round(PULSE_SECONDS - elapsedSeconds))
 				: 0
+			// In a column of its own beside the chat, stand the strip upright.
+			if (e.props.placement === 'dock') {
+				return (
+					<Box flexDirection="column" alignItems="center">
+						<Svg
+							source={uprightStrip(look, pulseSeconds)}
+							alt={look.label}
+							width={STRIP_HEIGHT}
+							height={uprightLength(look)}
+							isInteractive={pulseSeconds > 0 ? true : undefined}
+						/>
+						{mute}
+					</Box>
+				)
+			}
 			return (
 				<Box flexDirection="row" alignItems="center">
 					<Box flexDirection="column" flexGrow={1}>
