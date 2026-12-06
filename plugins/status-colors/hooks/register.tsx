@@ -100,7 +100,9 @@ const isLeftOpen = (task: BackgroundTask) =>
 	isRunning(task) && task.type === 'shell' && !isSomethingToWaitOn(task) && LAUNCHED_PROGRAM.test(task.command ?? '')
 
 // The narrowest the pane may be asked for.
-const OPEN = { id: PANE, title: 'Status', columns: 24, rows: 1 } as const
+// On the desktop app, ask for the small minimized form rather than a whole
+// column; a surface without it opens the pane as usual.
+const OPEN = { id: PANE, title: 'Status', columns: 24, rows: 1, placement: 'widget' } as const
 
 // A reply whose last line ends in "?" is waiting on an answer.
 const endsWithQuestion = (answer: string) => {
@@ -355,8 +357,10 @@ export const register: Register = on => {
 			const pulseSeconds = PULSING_STATES.includes(current)
 				? Math.max(0, Math.round(PULSE_SECONDS - elapsedSeconds))
 				: 0
-			// In a column of its own beside the chat, stand the strip upright.
-			if (e.props.placement === 'dock') {
+			// In a column of its own beside the chat, or minimized into the rail
+			// beside it, stand the strip upright.
+			const isInRail = e.props.placement === 'widget' && (e.props.anchoredEdges?.length ?? 0) === 0
+			if (e.props.placement === 'dock' || isInRail) {
 				return (
 					<Box flexDirection="column" alignItems="center">
 						<Svg
