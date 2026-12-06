@@ -7,25 +7,38 @@ A colour-coded status strip for every session: working, ready, asking a question
 
 ## Install
 
-**Claude Code desktop app:** typed `/plugin` commands don't run there. Instead:
+Pick the one you use. Install once per computer: it then shows in the desktop app, VS Code and the terminal alike.
 
-1. Click **+** next to the prompt box, then **Plugins**.
-2. Choose **Add marketplace** and enter `Jevzza/status-colors`.
-3. Choose **Add plugin** and pick **status-colors**.
+### Claude Code desktop app
 
-**Terminal or VS Code:** type these two lines into Claude Code, one at a time, the same way you type any message:
+1. In a **Code** session, click **+** next to the prompt box, then **Plugins**.
+2. Choose **Add marketplace**, enter `Jevzza/status-colors`, and confirm.
+3. Choose **Add plugin**, then pick **status-colors**.
+4. Start a new session. The **Status** strip appears.
 
+### VS Code
+
+1. Open VS Code's terminal: **Terminal** menu, then **New Terminal**.
+2. Paste this line and press Enter:
+   ```
+   claude plugin install status-colors --marketplace Jevzza/status-colors
+   ```
+3. In the Claude Code panel, type `/reload-plugins`, or open a new chat. The **Status** strip appears.
+
+### Terminal
+
+1. In a terminal, outside any Claude Code chat, run:
+   ```
+   claude plugin install status-colors --marketplace Jevzza/status-colors
+   ```
+2. Start `claude` as usual. The **Status** strip appears.
+
+Already inside a Claude Code chat in the terminal? Type this instead, then `/reload-plugins`:
 ```
-/plugin marketplace add Jevzza/status-colors
+/plugin install status-colors --marketplace Jevzza/status-colors
 ```
 
-```
-/plugin install status-colors@status-colors
-```
-
-When it asks for a scope, pick **user** so the strip shows in every session and every folder, the desktop app's included. Then restart Claude Code, or type `/reload-plugins`. A **Status** strip appears in the session. That's it.
-
-> Works in the Claude Code terminal, the desktop app and the VS Code extension. Needs a Claude Code version with plugin hooks modules.
+> Needs a recent Claude Code: one that supports plugins with hooks modules.
 
 ## What it looks like
 
@@ -67,20 +80,21 @@ The plugin only watches what happens in the session. It changes nothing, collect
 
 ## Update or remove
 
-Update to the newest version, then restart Claude Code:
+**Desktop app:** click **+** next to the prompt box, then **Plugins**, and update or remove **status-colors** there.
 
-```
-/plugin marketplace update status-colors
-```
+**VS Code or terminal:** run these in a terminal, then start a new chat.
 
+Update to the newest version:
 ```
-/plugin update status-colors@status-colors
+claude plugin marketplace update status-colors
+```
+```
+claude plugin update status-colors@status-colors
 ```
 
 Remove it:
-
 ```
-/plugin uninstall status-colors@status-colors
+claude plugin uninstall status-colors@status-colors
 ```
 
 ## License
