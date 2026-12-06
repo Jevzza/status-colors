@@ -21,9 +21,7 @@ The desktop app's **+** menu doesn't add plugins from GitHub, so install it from
    claude plugin install status-colors --marketplace Jevzza/status-colors
    ```
    It answers `Installed plugin: status-colors@status-colors (scope: user)`.
-3. In the desktop app, start a new **Code** session. The **Status** strip appears in a column beside the chat.
-
-The desktop app gives the strip its own column, so there it stands upright, reading bottom to top. Drag the column's edge to make it as narrow as you like.
+3. In the desktop app, start a new **Code** session. The **Status** strip appears just above the message box.
 
 Already installed? Get a newer version the same way: see [Update or remove](#update-or-remove).
 

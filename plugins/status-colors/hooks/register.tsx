@@ -3,7 +3,6 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Status } from '../types'
 
-const PANE = 'status-colors'
 const status = atom({ plugin: 'status-colors', key: 'status' } as const, 'ready', {
 	shape: 'status-1',
 })
@@ -99,11 +98,6 @@ const isSomethingToWaitOn = (task: BackgroundTask) => {
 const isLeftOpen = (task: BackgroundTask) =>
 	isRunning(task) && task.type === 'shell' && !isSomethingToWaitOn(task) && LAUNCHED_PROGRAM.test(task.command ?? '')
 
-// The narrowest the pane may be asked for.
-// On the desktop app, ask for the small minimized form rather than a whole
-// column; a surface without it opens the pane as usual.
-const OPEN = { id: PANE, title: 'Status', columns: 24, rows: 1, placement: 'widget' } as const
-
 // A reply whose last line ends in "?" is waiting on an answer.
 const endsWithQuestion = (answer: string) => {
 	const lines = answer.trim().split('\n').filter(line => line.trim() !== '')
@@ -157,8 +151,7 @@ const stripe = (side: number, index: number, color: string, pulseSeconds: number
 // Bold 11px monospace with 1.4px tracking runs about 8px a letter.
 const plateWidthOf = (word: string) => word.length * 8 + 28
 
-// The strip's drawing, lying flat: `length` "100%" fills the pane's width; a
-// number of pixels is used for the upright strip, which turns this on its side.
+// The strip's drawing: `length` "100%" fills the row's width.
 const flatStrip = (look: Look, pulseSeconds: number, length: string, centre: string) => {
 	const word = look.label.toUpperCase()
 	const plateWidth = plateWidthOf(word)
@@ -189,24 +182,6 @@ const hatchedStrip = (look: Look, pulseSeconds: number) =>
 	flatStrip(look, pulseSeconds, '100%', '50%') +
 	'</svg>'
 
-// Hatch shown above and below the word on the upright strip.
-const UPRIGHT_HATCH_LENGTH = 140
-
-// How tall the upright strip is for a word.
-const uprightLength = (look: Look) => plateWidthOf(look.label) + 2 * UPRIGHT_HATCH_LENGTH
-
-// The same strip stood on end, the word reading bottom to top: for a pane the
-// app has put in a column of its own, so the column can be dragged narrow.
-const uprightStrip = (look: Look, pulseSeconds: number) => {
-	const length = uprightLength(look)
-	return (
-		`<svg xmlns="http://www.w3.org/2000/svg" width="${STRIP_HEIGHT}" height="${length}">` +
-		`<g transform="translate(0 ${length}) rotate(-90)">` +
-		flatStrip(look, pulseSeconds, `${length}`, `${length / 2}`) +
-		'</g></svg>'
-	)
-}
-
 async function set($: EngineInterface, next: Status) {
 	if ((await read($, status)) === next) return
 	changedAtMs = await $.clock.now()
@@ -219,7 +194,6 @@ const READY_CHECK_MS = 60 * 1000
 
 export const register: Register = on => {
 	on('session.start', async ($, e, next) => {
-		void $.ui.open(OPEN)
 		// A reload forgets when the colour last changed; the hour starts again.
 		if (changedAtMs === 0) changedAtMs = await $.clock.now()
 		$.clock.every(READY_CHECK_MS, () => {
@@ -335,14 +309,14 @@ export const register: Register = on => {
 		return compacted
 	})
 
-	// Above the prompt the colour fills the strip; docked beside the chat it is
-	// one short block at the top, so the tall column stays blank.
-	on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+	// The strip sits in the row directly above the message box, never in a
+	// column of its own; a survey there takes the row while it asks.
+	on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+		if (e.props.hasSurvey) return next(e)
 		const elements = $.ui.resolve(e)
 		const { Box, Text, Button } = elements
 		const current = await read($, status)
 		const look = LOOK[current]
-		const isInline = e.props.placement === 'inline'
 		// States that only want to be seen carry a tick: pressing it says "seen",
 		// and the strip goes quiet.
 		const mute =
@@ -357,23 +331,6 @@ export const register: Register = on => {
 			const pulseSeconds = PULSING_STATES.includes(current)
 				? Math.max(0, Math.round(PULSE_SECONDS - elapsedSeconds))
 				: 0
-			// In a column of its own beside the chat, or minimized into the rail
-			// beside it, stand the strip upright.
-			const isInRail = e.props.placement === 'widget' && (e.props.anchoredEdges?.length ?? 0) === 0
-			if (e.props.placement === 'dock' || isInRail) {
-				return (
-					<Box flexDirection="column" alignItems="center">
-						<Svg
-							source={uprightStrip(look, pulseSeconds)}
-							alt={look.label}
-							width={STRIP_HEIGHT}
-							height={uprightLength(look)}
-							isInteractive={pulseSeconds > 0 ? true : undefined}
-						/>
-						{mute}
-					</Box>
-				)
-			}
 			return (
 				<Box flexDirection="row" alignItems="center">
 					<Box flexDirection="column" flexGrow={1}>
@@ -389,7 +346,7 @@ export const register: Register = on => {
 			)
 		}
 		return (
-			<Box flexDirection="row" justifyContent="center" backgroundColor={look.color} flexGrow={isInline ? 1 : 0}>
+			<Box flexDirection="row" justifyContent="center" backgroundColor={look.color} flexGrow={1}>
 				<Text bold color="#202020" backgroundColor={look.color}>
 					{look.label}
 				</Text>
