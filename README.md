@@ -23,7 +23,7 @@ Then restart Claude Code, or type `/reload-plugins`. A **Status** strip appears 
 
 ## What it looks like
 
-<p align="center"><img src="assets/states.png" alt="Every status strip: Working, Ready, Question, Ready for User Testing, Review, Waiting, Waiting on Session, Blocked, Usage Limit Reached, Error, Inactive"></p>
+<p align="center"><img src="assets/states.gif" alt="Every status strip: Working, Ready, Question, Ready for User Testing, Review, Waiting, Waiting on Session, Blocked, Usage Limit Reached, Error, Inactive"></p>
 
 ## What the colours mean
 
