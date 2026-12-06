@@ -7,7 +7,13 @@ A colour-coded status strip for every session: working, ready, asking a question
 
 ## Install
 
-Type these two lines into Claude Code, one at a time, the same way you type any message:
+**Claude Code desktop app:** typed `/plugin` commands don't run there. Instead:
+
+1. Click **+** next to the prompt box, then **Plugins**.
+2. Choose **Add marketplace** and enter `Jevzza/status-colors`.
+3. Choose **Add plugin** and pick **status-colors**.
+
+**Terminal or VS Code:** type these two lines into Claude Code, one at a time, the same way you type any message:
 
 ```
 /plugin marketplace add Jevzza/status-colors
@@ -17,7 +23,7 @@ Type these two lines into Claude Code, one at a time, the same way you type any 
 /plugin install status-colors@status-colors
 ```
 
-Then restart Claude Code, or type `/reload-plugins`. A **Status** strip appears in the session. That's it.
+When it asks for a scope, pick **user** so the strip shows in every session and every folder, the desktop app's included. Then restart Claude Code, or type `/reload-plugins`. A **Status** strip appears in the session. That's it.
 
 > Works in the Claude Code terminal, the desktop app and the VS Code extension. Needs a Claude Code version with plugin hooks modules.
 
