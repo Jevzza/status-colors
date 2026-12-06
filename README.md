@@ -53,7 +53,7 @@ Rules worth knowing:
 
 The plugin only watches what happens in the session. It changes nothing, collects nothing and sends nothing anywhere.
 
-- **Ready for User Testing:** the final reply says it left something for you ("left open for you", "for you to try", "ready to test", and similar).
+- **Ready for User Testing:** the final reply says it left something for you ("left open for you", "for you to try", "ready to test", and similar). The same words in quotes or code don't count, so a reply that only talks about the phrases leaves the strip alone.
 - **Waiting:** the turn ended with a build, compile check, test run, subagent or workflow still running in the background.
 - **Review:** the turn ended with a launched program still running that is not a build: a Windows `.exe`, a macOS `.app` opened with `open`, or a Linux AppImage.
 - **Waiting on Session:** the turn sent a message to another session, and no reply has arrived yet. A message containing "no reply needed" waits on nothing.

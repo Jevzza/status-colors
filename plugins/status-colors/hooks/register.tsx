@@ -280,7 +280,10 @@ export const register: Register = on => {
 		if (e.agentId !== undefined) return next(e)
 		const isPeerTurn = isPeerTurnWhileInactive
 		isPeerTurnWhileInactive = false
-		const asksForTesting = ASKS_FOR_TESTING.test(e.answer)
+		// A phrase only quoted or shown as code is being talked about, not said:
+		// a reply explaining the strip must not light it.
+		const spoken = e.answer.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, '')
+		const asksForTesting = ASKS_FOR_TESTING.test(spoken)
 		const isBlocked = wasDenied || SAYS_BLOCKED.test(e.answer)
 		if (hitUsageLimit) await set($, 'usage')
 		else if (e.reason === 'error' || e.reason === 'refusal') await set($, 'error')
