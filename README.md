@@ -11,10 +11,15 @@ Pick the one you use. Install once per computer: it then shows in the desktop ap
 
 ### Claude Code desktop app
 
-1. In a **Code** session, click **+** next to the prompt box, then **Plugins**.
-2. Choose **Add marketplace**, enter `Jevzza/status-colors`, and confirm.
-3. Choose **Add plugin**, then pick **status-colors**.
-4. Start a new session. The **Status** strip appears.
+The desktop app's **+** menu doesn't add plugins from GitHub, so install it from a terminal; the desktop app picks it up from there.
+
+1. Open a terminal: on Windows, **PowerShell** or **Command Prompt**; on a Mac, **Terminal**.
+2. Paste this line and press Enter:
+   ```
+   claude plugin install status-colors --marketplace Jevzza/status-colors
+   ```
+   It answers `Installed plugin: status-colors@status-colors (scope: user)`.
+3. In the desktop app, start a new **Code** session. The **Status** strip appears.
 
 ### VS Code
 
@@ -80,9 +85,7 @@ The plugin only watches what happens in the session. It changes nothing, collect
 
 ## Update or remove
 
-**Desktop app:** click **+** next to the prompt box, then **Plugins**, and update or remove **status-colors** there.
-
-**VS Code or terminal:** run these in a terminal, then start a new chat.
+On any platform, run these in a terminal, then start a new session.
 
 Update to the newest version:
 ```
