@@ -21,7 +21,7 @@ The desktop app's **+** menu doesn't add plugins from GitHub, so install it from
    claude plugin install status-colors --marketplace Jevzza/status-colors
    ```
    It answers `Installed plugin: status-colors@status-colors (scope: user)`.
-3. In the desktop app, start a new **Code** session. The **Status** strip appears just above the message box.
+3. In the desktop app, start a new **Code** session, or type `/reload-plugins` in one that is already open. The **Status** strip appears just above the message box once you send a message.
 
 Already installed? Get a newer version the same way: see [Update or remove](#update-or-remove).
 
@@ -72,7 +72,7 @@ Already inside a Claude Code chat in the terminal? Type this instead, then `/rel
 Rules worth knowing:
 
 - A question always wins over "Ready for User Testing".
-- Green, cyan and magenta pulse for two minutes when they first appear. Press the ✓ beside the strip to mark them seen; the strip goes to Inactive.
+- Green, cyan and magenta pulse for two minutes when they first appear. Click the strip to mark them seen; it goes to Inactive.
 - A Ready that nobody touches for an hour turns Inactive by itself.
 - A turn that ends with `git push` goes straight to Inactive, since there is nothing left to read.
 - A turn started by another session's message keeps an Inactive session Inactive, unless it brings a question, something to test, or an error.
@@ -89,7 +89,7 @@ The plugin only watches what happens in the session. It changes nothing, collect
 
 ## Update or remove
 
-On any platform, run these in a terminal, then start a new session.
+On any platform, run these in a terminal, then start a new session or type `/reload-plugins` in an open one.
 
 Update to the newest version:
 ```

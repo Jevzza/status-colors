@@ -317,12 +317,10 @@ export const register: Register = on => {
 		const { Box, Text, Button } = elements
 		const current = await read($, status)
 		const look = LOOK[current]
-		// States that only want to be seen carry a tick: pressing it says "seen",
-		// and the strip goes quiet.
-		const mute =
-			current === 'ready' || current === 'review' || current === 'testing' ? (
-				<Button key="mute" plain label={'✓'} onPress={() => void set($, 'inactive')} />
-			) : undefined
+		// States that only want to be seen can be pressed: pressing the strip says
+		// "seen", and it goes quiet.
+		const isPressable = current === 'ready' || current === 'review' || current === 'testing'
+		const markSeen = () => void set($, 'inactive')
 		// The terminal has no drawing element; it keeps the plain coloured word.
 		if ('Svg' in elements) {
 			const { Svg } = elements
@@ -331,26 +329,40 @@ export const register: Register = on => {
 			const pulseSeconds = PULSING_STATES.includes(current)
 				? Math.max(0, Math.round(PULSE_SECONDS - elapsedSeconds))
 				: 0
-			return (
-				<Box flexDirection="row" alignItems="center">
-					<Box flexDirection="column" flexGrow={1}>
-						<Svg
-							source={hatchedStrip(look, pulseSeconds)}
-							alt={look.label}
-							height={STRIP_HEIGHT}
-							isInteractive={pulseSeconds > 0 ? true : undefined}
-						/>
-					</Box>
-					{mute}
+			const strip = (isAnimated: boolean) => (
+				<Box flexDirection="column" flexGrow={1}>
+					<Svg
+						source={hatchedStrip(look, pulseSeconds)}
+						alt={look.label}
+						height={STRIP_HEIGHT}
+						isInteractive={isAnimated && pulseSeconds > 0 ? true : undefined}
+					/>
 				</Box>
 			)
+			// A button may only hold a still picture; an SVG picture still plays its pulse.
+			if (isPressable) {
+				return (
+					<Button key="seen" plain label={look.label} onPress={markSeen}>
+						{strip(false)}
+					</Button>
+				)
+			}
+			return <Box flexDirection="row">{strip(true)}</Box>
 		}
+		const word = (
+			<Text bold color="#202020" backgroundColor={look.color}>
+				{look.label}
+			</Text>
+		)
 		return (
 			<Box flexDirection="row" justifyContent="center" backgroundColor={look.color} flexGrow={1}>
-				<Text bold color="#202020" backgroundColor={look.color}>
-					{look.label}
-				</Text>
-				{mute}
+				{isPressable ? (
+					<Button key="seen" plain label={look.label} onPress={markSeen}>
+						{word}
+					</Button>
+				) : (
+					word
+				)}
 			</Box>
 		)
 	})
