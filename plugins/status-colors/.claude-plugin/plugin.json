@@ -1,6 +1,6 @@
 {
 	"name": "status-colors",
-	"version": "0.3.1",
+	"version": "0.3.2",
 	"description": "A colour-coded status strip that shows at a glance whether a Claude Code session is working, ready, asking a question, waiting, blocked or has something for you to test",
 	"author": { "name": "Jevz" },
 	"license": "MIT",

@@ -339,15 +339,22 @@ export const register: Register = on => {
 					/>
 				</Box>
 			)
-			// A button may only hold a still picture; an SVG picture still plays its pulse.
-			if (isPressable) {
+			// Only the desktop app draws a picture inside a button; VS Code and the
+			// phone draw a button's label alone, so there the strip keeps a tick.
+			if (isPressable && e.surface === 'desktop') {
+				// A button may only hold a still picture; an SVG picture still plays its pulse.
 				return (
 					<Button key="seen" plain label={look.label} onPress={markSeen}>
 						{strip(false)}
 					</Button>
 				)
 			}
-			return <Box flexDirection="row">{strip(true)}</Box>
+			return (
+				<Box flexDirection="row" alignItems="center">
+					{strip(true)}
+					{isPressable ? <Button key="seen" plain label={'✓'} onPress={markSeen} /> : undefined}
+				</Box>
+			)
 		}
 		const word = (
 			<Text bold color="#202020" backgroundColor={look.color}>

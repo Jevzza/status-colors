@@ -72,7 +72,7 @@ Already inside a Claude Code chat in the terminal? Type this instead, then `/rel
 Rules worth knowing:
 
 - A question always wins over "Ready for User Testing".
-- Green, cyan and magenta pulse for two minutes when they first appear. Click the strip to mark them seen; it goes to Inactive.
+- Green, cyan and magenta pulse for two minutes when they first appear. Click the strip to mark them seen (in VS Code, the ✓ beside it); it goes to Inactive.
 - A Ready that nobody touches for an hour turns Inactive by itself.
 - A turn that ends with `git push` goes straight to Inactive, since there is nothing left to read.
 - A turn started by another session's message keeps an Inactive session Inactive, unless it brings a question, something to test, or an error.
