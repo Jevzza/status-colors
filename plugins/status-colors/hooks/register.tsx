@@ -72,11 +72,15 @@ let hitUsageLimit = false
 const USAGE_ERRORS = ['rate_limit', 'billing_error']
 
 // Sessions messaged and not yet heard back from, each with when it was last
-// messaged. A message that says no reply is needed, or one sent back to a
-// parent, waits on nothing. A reply clears only the session that sent it; you
-// typing in the session clears them all; and none waits longer than 30 minutes.
+// messaged. Only a message that asks something or asks for an answer waits: a
+// session handed a job ("pull main and rebuild") seldom writes back. One that
+// says no reply is needed, or one sent back to a parent, waits on nothing. A
+// reply clears only the session that sent it; you typing in the session clears
+// them all; and none waits longer than 30 minutes.
 const pendingHandovers = new Map<string, number>()
 const NO_REPLY = /\bno reply (is )?needed\b/i
+const ASKS_FOR_REPLY =
+	/\?|\b(reply|respond|report (back|to me)|let me know|tell me|get back to me|send (me|back)|answer me|message me|ping me)\b/i
 const HANDOVER_EXPIRES_MS = 30 * 60 * 1000
 const YOUR_ORIGINS = ['composer', 'bridge']
 // The name a peer's message is signed with: from-name="MCP".
@@ -348,7 +352,7 @@ export const register: Register = on => {
 			const message = String(sent.message ?? '')
 			// "MCP [11451e]" and "MCP" are the same session.
 			const to = String(sent.to ?? '').replace(/\s*\[[^\]]*\]$/, '')
-			if (message !== '' && to !== '' && to !== 'main' && !NO_REPLY.test(message)) {
+			if (message !== '' && to !== '' && to !== 'main' && !NO_REPLY.test(message) && ASKS_FOR_REPLY.test(message)) {
 				pendingHandovers.delete(to)
 				pendingHandovers.set(to, await $.clock.now())
 			}

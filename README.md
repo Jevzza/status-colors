@@ -85,7 +85,7 @@ The plugin only watches what happens in the session. It changes nothing, collect
 - **Ready for User Testing:** the final reply says it left something for you ("left open for you", "for you to try", "ready to test", and similar). The same words in quotes or code don't count, so a reply that only talks about the phrases leaves the strip alone.
 - **Waiting on Build / Tests / Agent / Background Task:** the turn ended with something still running in the background. A compile or build is a Build; a test run is Tests, even when a build script runs it; a helper agent or workflow is an Agent; anything else, such as a training run, a render, a watcher or a timer set to come back to the chat, is a Background Task. With several running, the strip names the first in that order.
 - **Review:** the turn ended with a launched program still running that is not a build: a Windows `.exe`, a macOS `.app` opened with `open`, or a Linux AppImage.
-- **Waiting on Session:** the turn sent a message to another session, and that session has not replied yet. A message containing "no reply needed" waits on nothing. It stops waiting when that session replies, when you type in the chat, or after 30 minutes.
+- **Waiting on Session:** the turn asked another session something (a question, or a request to reply or let it know), and that session has not replied yet. A message that only hands over a job, or says "no reply needed", waits on nothing. It stops waiting when that session replies, when you type in the chat, or after 30 minutes.
 - **Blocked:** a tool call was refused by the permission check this turn, or the reply says the work cannot go on without you, and the reply does not end in a question.
 
 ## Update or remove
