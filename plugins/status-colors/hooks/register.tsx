@@ -7,6 +7,13 @@ const status = atom({ plugin: 'status-colors', key: 'status' } as const, 'inacti
 	shape: 'status-1',
 })
 
+// What the purple strip names it is waiting on: the first of these still running.
+const WAITING_ON = ['Build', 'Tests', 'Agent', 'Background Task'] as const
+type WaitingOn = (typeof WAITING_ON)[number]
+const waitingOn = atom({ plugin: 'status-colors', key: 'waitingOn' } as const, 'Background Task' as WaitingOn, {
+	shape: 'waiting-on-1',
+})
+
 type Look = { color: string; label: string; wordColor?: string }
 
 const LOOK: Record<Status, Look> = {
@@ -19,8 +26,9 @@ const LOOK: Record<Status, Look> = {
 	blocked: { color: '#ef4937', label: 'Blocked' },
 	ready: { color: '#8faf20', label: 'Ready' },
 	question: { color: '#e5af0f', label: 'Question' },
-	// A build, check or subagent still running in the background.
-	waiting: { color: '#a778d6', label: 'Waiting' },
+	// A build, test, agent or other job still running in the background; the
+	// label names which (see WAITING_ON).
+	waiting: { color: '#a778d6', label: 'Waiting on Background Task' },
 	// Work was handed to another Claude session and its reply has not come back.
 	handover: { color: '#c2722e', label: 'Waiting on Session' },
 	// A program was launched and left running for you to look at.
@@ -87,7 +95,7 @@ const isWaitingOnSession = (nowMs: number) => {
 // A word that starts with build, test or check counts too (build_app.py,
 // `npm run build`, tests); `npm run dev` is a server and does not.
 const BUILD_COMMAND =
-	/\b(cargo|cmake|msbuild|ninja|make|gradle|dotnet|tsc|pytest|jest|vitest|build\w*|test\w*|check\w*)\b/i
+	/\b(cargo|cmake|msbuild|ninja|make|gradle|dotnet|tsc|pytest|jest|vitest|build\w*|test\w*|check\w*|\w*train\w*|render\w*)\b/i
 // A program launched to look at: a Windows .exe, a macOS app opened with
 // `open`, or a Linux AppImage.
 const LAUNCHED_PROGRAM = /\.exe\b|\bopen\s+(-a\s+)?\S+\.app\b|\.AppImage\b/i
@@ -100,9 +108,23 @@ const withoutFolders = (command: string) => command.replace(/[^\s"']*[\\/]/g, ''
 
 const isRunning = (task: BackgroundTask) => task.status === 'running' || task.status === 'pending'
 
+// A command running tests, even when a build script runs them (build.py --test).
+const TEST_COMMAND = /\b(pytest|jest|vitest|test\w*)\b/i
+const COMPILE_COMMAND = /\b(cargo|cmake|msbuild|ninja|make|gradle|dotnet|tsc|build\w*|check\w*)\b/i
+
+const kindOfWait = (task: BackgroundTask): WaitingOn => {
+	if (task.type === 'subagent' || task.type === 'workflow') return 'Agent'
+	if (task.type !== 'shell') return 'Background Task'
+	const words = `${withoutFolders(task.command ?? '')} ${task.description}`
+	if (TEST_COMMAND.test(words)) return 'Tests'
+	if (COMPILE_COMMAND.test(words)) return 'Build'
+	return 'Background Task'
+}
+
 const isSomethingToWaitOn = (task: BackgroundTask) => {
 	if (!isRunning(task)) return false
-	if (task.type === 'subagent' || task.type === 'workflow') return true
+	// A monitor is Claude watching for something to finish: always waiting.
+	if (task.type === 'subagent' || task.type === 'workflow' || task.type === 'monitor') return true
 	if (task.type === 'shell') return BUILD_COMMAND.test(`${withoutFolders(task.command ?? '')} ${task.description}`)
 	return false
 }
@@ -280,8 +302,13 @@ export const register: Register = on => {
 	// The end of a main-loop turn; lists the background work still in flight.
 	on('classic.Stop', async ($, e, next) => {
 		const tasks = e.background_tasks ?? []
-		isWaitingOnBackground = tasks.some(isSomethingToWaitOn)
+		// A scheduled wake-up (ScheduleWakeup, /loop) means the session comes back by itself.
+		isWaitingOnBackground = tasks.some(isSomethingToWaitOn) || (e.session_crons ?? []).length > 0
 		isLeftForReview = tasks.some(isLeftOpen)
+		if (isWaitingOnBackground) {
+			const kinds = tasks.filter(isSomethingToWaitOn).map(kindOfWait)
+			await update($, waitingOn, () => WAITING_ON.find((kind) => kinds.includes(kind)) ?? 'Background Task')
+		}
 		if (isWaitingOnBackground && (await read($, status)) === 'ready') await set($, 'waiting')
 		else if (isLeftForReview && (await read($, status)) === 'ready') await set($, 'review')
 		return next(e)
@@ -370,7 +397,7 @@ export const register: Register = on => {
 		const elements = $.ui.resolve(e)
 		const { Box, Text, Button } = elements
 		const current = await read($, status)
-		const look = LOOK[current]
+		const look = current === 'waiting' ? { ...LOOK.waiting, label: `Waiting on ${await read($, waitingOn)}` } : LOOK[current]
 		// States that only want to be seen can be pressed: pressing the strip says
 		// "seen", and it goes quiet.
 		const isPressable = current === 'ready' || current === 'review' || current === 'testing'

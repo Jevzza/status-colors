@@ -13,6 +13,9 @@ export type Status =
 
 declare module 'claude-code' {
 	interface PluginState {
-		'status-colors': { status: Shaped<Status> }
+		'status-colors': {
+			status: Shaped<Status>
+			waitingOn: Shaped<'Build' | 'Tests' | 'Agent' | 'Background Task'>
+		}
 	}
 }

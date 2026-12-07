@@ -59,3 +59,28 @@ test('a survey takes the row while it asks', async ($, on) => {
 	expect((await ui.find({ type: 'Text', text: /survey/ }))?.text).toBe('survey')
 	await ui.unmount()
 })
+
+test('the purple strip names what it is waiting on', async ($, on) => {
+	on('session.start', (_, e) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: 1000 }))
+	on('clock.every', () => ({ value: undefined }))
+	on('turn.complete', () => ({ text: '' }))
+	on('classic.Stop', () => ({}))
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	const cases = [
+		[{ type: 'shell', status: 'running', command: 'py build.py --mode dev', description: 'Build the app' }, 'Waiting on Build'],
+		[{ type: 'shell', status: 'running', command: 'py build.py --test -p a', description: 'Run tests' }, 'Waiting on Tests'],
+		[{ type: 'subagent', status: 'running', description: 'Look up a file' }, 'Waiting on Agent'],
+		[{ type: 'shell', status: 'running', command: 'python -c "runpy conductor.ab nightly 0"', description: 'Run nightly retrain at low priority' }, 'Waiting on Background Task'],
+		[{ type: 'monitor', status: 'running', description: 'Watch the log' }, 'Waiting on Background Task'],
+	] as const
+	let turn = 0
+	for (const [task, label] of cases) {
+		turn += 1
+		await ($ as any).classic.Stop({ background_tasks: [task], session_crons: [] })
+		await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: `t${turn}` })
+		const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+		expect((await ui.find({ type: 'Svg' }))?.props?.alt).toBe(label)
+		await ui.unmount()
+	}
+})

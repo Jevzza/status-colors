@@ -51,7 +51,7 @@ Already inside a Claude Code chat in the terminal? Type this instead, then `/rel
 
 ## What it looks like
 
-<p align="center"><img src="assets/states.gif" alt="Every status strip: Working, Ready, Question, Ready for User Testing, Review, Waiting, Waiting on Session, Blocked, Usage Limit Reached, Error, Inactive"></p>
+<p align="center"><img src="assets/states.gif" alt="Every status strip: Working, Ready, Question, Ready for User Testing, Review, Waiting on Build, Waiting on Tests, Waiting on Agent, Waiting on Background Task, Waiting on Session, Blocked, Usage Limit Reached, Error, Inactive"></p>
 
 ## What the colours mean
 
@@ -62,7 +62,7 @@ Already inside a Claude Code chat in the terminal? Type this instead, then `/rel
 | **Question** | amber | Claude asked you something, or a permission prompt is open. |
 | **Ready for User Testing** | magenta | Claude left something for you to try by hand: an app, a build, a fix to check. |
 | **Review** | cyan | A program Claude launched is still running for you to look at. |
-| **Waiting** | purple | A build, test or background agent is still running. |
+| **Waiting on Build** / **Tests** / **Agent** / **Background Task** | purple | Something Claude started is still running; the strip names what. |
 | **Waiting on Session** | orange | Claude handed work to another Claude session and is waiting for its reply. |
 | **Blocked** | red | Claude cannot go on until you act outside the chat, for example after a refused permission. |
 | **Usage Limit Reached** | red | The turn stopped because the account hit its usage limit. |
@@ -73,7 +73,7 @@ Rules worth knowing:
 
 - A question always wins over "Blocked", "Ready for User Testing" and "Waiting on Session". A reply counts as a question when its last paragraph asks something.
 - Green, cyan and magenta pulse for two minutes when they first appear. Click the strip to mark them seen (in VS Code, the ✓ beside it); it goes to Inactive.
-- While Working or Waiting, a few stripes glow and fade slowly at random, so the strip looks alive without catching your eye.
+- While Working or Waiting on anything in the background, a few stripes glow and fade slowly at random, so the strip looks alive without catching your eye.
 - A Ready that nobody touches for an hour turns Inactive by itself.
 - A turn that ends with `git push` goes straight to Inactive, since there is nothing left to read.
 - A turn started by another session's message keeps an Inactive session Inactive, unless it brings a question, something to test, or an error.
@@ -83,7 +83,7 @@ Rules worth knowing:
 The plugin only watches what happens in the session. It changes nothing, collects nothing and sends nothing anywhere.
 
 - **Ready for User Testing:** the final reply says it left something for you ("left open for you", "for you to try", "ready to test", and similar). The same words in quotes or code don't count, so a reply that only talks about the phrases leaves the strip alone.
-- **Waiting:** the turn ended with a build, compile check, test run, subagent or workflow still running in the background.
+- **Waiting on Build / Tests / Agent / Background Task:** the turn ended with something still running in the background. A compile or build is a Build; a test run is Tests, even when a build script runs it; a helper agent or workflow is an Agent; anything else, such as a training run, a render, a watcher or a timer set to come back to the chat, is a Background Task. With several running, the strip names the first in that order.
 - **Review:** the turn ended with a launched program still running that is not a build: a Windows `.exe`, a macOS `.app` opened with `open`, or a Linux AppImage.
 - **Waiting on Session:** the turn sent a message to another session, and that session has not replied yet. A message containing "no reply needed" waits on nothing. It stops waiting when that session replies, when you type in the chat, or after 30 minutes.
 - **Blocked:** a tool call was refused by the permission check this turn, or the reply says the work cannot go on without you, and the reply does not end in a question.
