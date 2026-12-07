@@ -121,6 +121,23 @@ const PULSE_LIT_OPACITY = 1
 const PULSE_WAVE_LENGTH = 16
 const PULSING_STATES: Status[] = ['ready', 'question', 'error', 'usage', 'blocked', 'review', 'testing']
 
+// While something runs, a scattering of stripes glows up and fades again,
+// slowly and out of step, so the strip looks alive without pulling the eye.
+// Each glowing stripe brightens over a quarter of its cycle and fades over the
+// next quarter. Working is livelier than Waiting: more stripes, brighter, quicker.
+type Shimmer = { share: number; litOpacity: number; shortestSeconds: number; longestSeconds: number }
+const SHIMMER: Partial<Record<Status, Shimmer>> = {
+	working: { share: 0.55, litOpacity: 0.85, shortestSeconds: 3, longestSeconds: 7 },
+	waiting: { share: 0.35, litOpacity: 0.55, shortestSeconds: 5, longestSeconds: 11 },
+}
+
+// The same stripe gets the same timing on every redraw, so a resize does not
+// reshuffle it: a fixed scramble of its number, from 0 up to 1.
+const scramble = (seed: number) => {
+	const x = Math.sin(seed * 12.9898) * 43758.5453
+	return x - Math.floor(x)
+}
+
 // When the colour last changed; the pulse runs out PULSE_SECONDS after it.
 let changedAtMs = 0
 
@@ -134,7 +151,7 @@ const darken = (hex: string, amount: number) => {
 }
 
 // One stripe of the hatch; `side` -1 is left of centre ("/"), 1 right ("\").
-const stripe = (side: number, index: number, color: string, pulseSeconds: number) => {
+const stripe = (side: number, index: number, color: string, pulseSeconds: number, shimmers: Shimmer | undefined) => {
 	const near = index * HATCH_PITCH
 	const far = near + STRIPE_WIDTH
 	const x = (at: number) => side * at
@@ -144,23 +161,32 @@ const stripe = (side: number, index: number, color: string, pulseSeconds: number
 	const pulse =
 		pulseSeconds > 0
 			? `<animate attributeName="fill-opacity" values="${HATCH_OPACITY};${PULSE_LIT_OPACITY};${HATCH_OPACITY}" keyTimes="0;0.12;0.3" calcMode="discrete" dur="1.5s" begin="${delayMs / 1000}s" end="${pulseSeconds}s" repeatCount="indefinite"/>`
-			: ''
+			: shimmers
+				? shimmer(side * 1000 + index, shimmers)
+				: ''
 	return `<polygon points="${points}" fill="${color}" fill-opacity="${HATCH_OPACITY}">${pulse}</polygon>`
+}
+
+const shimmer = (seed: number, look: Shimmer) => {
+	if (scramble(seed) >= look.share) return ''
+	const seconds = look.shortestSeconds + scramble(seed + 1) * (look.longestSeconds - look.shortestSeconds)
+	const begin = scramble(seed + 2) * seconds
+	return `<animate attributeName="fill-opacity" values="${HATCH_OPACITY};${look.litOpacity};${HATCH_OPACITY};${HATCH_OPACITY}" keyTimes="0;0.25;0.5;1" dur="${seconds.toFixed(2)}s" begin="${begin.toFixed(2)}s" repeatCount="indefinite"/>`
 }
 
 // Bold 11px monospace with 1.4px tracking runs about 8px a letter.
 const plateWidthOf = (word: string) => word.length * 8 + 28
 
 // The strip's drawing: `length` "100%" fills the row's width.
-const flatStrip = (look: Look, pulseSeconds: number, length: string, centre: string) => {
+const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, length: string, centre: string) => {
 	const word = look.label.toUpperCase()
 	const plateWidth = plateWidthOf(word)
 	const ground = darken(look.color, 0.85)
 	let left = ''
 	let right = ''
 	for (let index = 0; index < STRIPES_PER_SIDE; index++) {
-		left += stripe(-1, index, look.color, pulseSeconds)
-		right += stripe(1, index, look.color, pulseSeconds)
+		left += stripe(-1, index, look.color, pulseSeconds, shimmers)
+		right += stripe(1, index, look.color, pulseSeconds, shimmers)
 	}
 	return (
 		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="${ground}"/>` +
@@ -177,9 +203,9 @@ const flatStrip = (look: Look, pulseSeconds: number, length: string, centre: str
 	)
 }
 
-const hatchedStrip = (look: Look, pulseSeconds: number) =>
+const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined) =>
 	`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${STRIP_HEIGHT}">` +
-	flatStrip(look, pulseSeconds, '100%', '50%') +
+	flatStrip(look, pulseSeconds, shimmers, '100%', '50%') +
 	'</svg>'
 
 async function set($: EngineInterface, next: Status) {
@@ -329,13 +355,14 @@ export const register: Register = on => {
 			const pulseSeconds = PULSING_STATES.includes(current)
 				? Math.max(0, Math.round(PULSE_SECONDS - elapsedSeconds))
 				: 0
+			const shimmers = SHIMMER[current]
 			const strip = (isAnimated: boolean) => (
 				<Box flexDirection="column" flexGrow={1}>
 					<Svg
-						source={hatchedStrip(look, pulseSeconds)}
+						source={hatchedStrip(look, pulseSeconds, shimmers)}
 						alt={look.label}
 						height={STRIP_HEIGHT}
-						isInteractive={isAnimated && pulseSeconds > 0 ? true : undefined}
+						isInteractive={isAnimated && (pulseSeconds > 0 || shimmers !== undefined) ? true : undefined}
 					/>
 				</Box>
 			)
