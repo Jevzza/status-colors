@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Status } from '../types'
 
-const status = atom({ plugin: 'status-colors', key: 'status' } as const, 'ready', {
+const status = atom({ plugin: 'status-colors', key: 'status' } as const, 'inactive', {
 	shape: 'status-1',
 })
 
