@@ -71,7 +71,7 @@ Already inside a Claude Code chat in the terminal? Type this instead, then `/rel
 
 Rules worth knowing:
 
-- A question always wins over "Blocked" and "Ready for User Testing".
+- A question always wins over "Blocked", "Ready for User Testing" and "Waiting on Session". A reply counts as a question when its last paragraph asks something.
 - Green, cyan and magenta pulse for two minutes when they first appear. Click the strip to mark them seen (in VS Code, the ✓ beside it); it goes to Inactive.
 - While Working or Waiting, a few stripes glow and fade slowly at random, so the strip looks alive without catching your eye.
 - A Ready that nobody touches for an hour turns Inactive by itself.
@@ -85,7 +85,7 @@ The plugin only watches what happens in the session. It changes nothing, collect
 - **Ready for User Testing:** the final reply says it left something for you ("left open for you", "for you to try", "ready to test", and similar). The same words in quotes or code don't count, so a reply that only talks about the phrases leaves the strip alone.
 - **Waiting:** the turn ended with a build, compile check, test run, subagent or workflow still running in the background.
 - **Review:** the turn ended with a launched program still running that is not a build: a Windows `.exe`, a macOS `.app` opened with `open`, or a Linux AppImage.
-- **Waiting on Session:** the turn sent a message to another session, and no reply has arrived yet. A message containing "no reply needed" waits on nothing.
+- **Waiting on Session:** the turn sent a message to another session, and that session has not replied yet. A message containing "no reply needed" waits on nothing. It stops waiting when that session replies, when you type in the chat, or after 30 minutes.
 - **Blocked:** a tool call was refused by the permission check this turn, or the reply says the work cannot go on without you, and the reply does not end in a question.
 
 ## Update or remove

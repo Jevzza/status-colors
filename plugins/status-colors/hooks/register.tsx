@@ -63,10 +63,23 @@ const SAYS_BLOCKED =
 let hitUsageLimit = false
 const USAGE_ERRORS = ['rate_limit', 'billing_error']
 
-// Messages sent to other sessions still waiting on a reply. A message that says
-// no reply is needed, or one sent back to a parent, waits on nothing.
-let pendingHandovers = 0
+// Sessions messaged and not yet heard back from, each with when it was last
+// messaged. A message that says no reply is needed, or one sent back to a
+// parent, waits on nothing. A reply clears only the session that sent it; you
+// typing in the session clears them all; and none waits longer than 30 minutes.
+const pendingHandovers = new Map<string, number>()
 const NO_REPLY = /\bno reply (is )?needed\b/i
+const HANDOVER_EXPIRES_MS = 30 * 60 * 1000
+const YOUR_ORIGINS = ['composer', 'bridge']
+// The name a peer's message is signed with: from-name="MCP".
+const SENDER_NAME = /from-name="([^"]+)"/
+
+const isWaitingOnSession = (nowMs: number) => {
+	for (const [name, sentAtMs] of pendingHandovers) {
+		if (nowMs - sentAtMs >= HANDOVER_EXPIRES_MS) pendingHandovers.delete(name)
+	}
+	return pendingHandovers.size > 0
+}
 
 // A background shell counts only when it is a build, compile check or test; a
 // launched app, a dev server or a log tail left running is not something Claude
@@ -98,10 +111,13 @@ const isSomethingToWaitOn = (task: BackgroundTask) => {
 const isLeftOpen = (task: BackgroundTask) =>
 	isRunning(task) && task.type === 'shell' && !isSomethingToWaitOn(task) && LAUNCHED_PROGRAM.test(task.command ?? '')
 
-// A reply whose last line ends in "?" is waiting on an answer.
+// A reply whose last paragraph asks something is waiting on an answer, even
+// when the question's reason follows it on the same line. A "?" inside code or
+// quotes is not a question.
 const endsWithQuestion = (answer: string) => {
-	const lines = answer.trim().split('\n').filter(line => line.trim() !== '')
-	return (lines[lines.length - 1] ?? '').trim().endsWith('?')
+	const paragraphs = answer.trim().split(/\n\s*\n/)
+	const last = (paragraphs[paragraphs.length - 1] ?? '').replace(/`[^`\n]*`|"[^"\n]*"|“[^”\n]*”/g, '')
+	return /\?(?=[\s*_)\]]|$)/.test(last)
 }
 
 // A hatched banner: a dark strip under a faint diagonal hatch, a border in the
@@ -234,8 +250,15 @@ export const register: Register = on => {
 	// A prompt that starts a turn (none running) says where the turn came from.
 	on('prompt.submit', async ($, e, next) => {
 		const isPeer = PEER_ORIGINS.includes(e.origin.kind)
-		// Another session answered: one handover fewer to wait on.
-		if (isPeer && pendingHandovers > 0) pendingHandovers--
+		// Another session answered: stop waiting on it. A reply without a name
+		// clears the longest-waiting one.
+		if (isPeer && pendingHandovers.size > 0) {
+			const sender = SENDER_NAME.exec(e.text)?.[1]
+			if (sender !== undefined) pendingHandovers.delete(sender)
+			else pendingHandovers.delete(pendingHandovers.keys().next().value as string)
+		}
+		// You typed in the session: you are here, nothing is waited on.
+		if (YOUR_ORIGINS.includes(e.origin.kind)) pendingHandovers.clear()
 		if (e.turnId === undefined) {
 			isPeerTurnWhileInactive = isPeer && (await read($, status)) === 'inactive'
 		}
@@ -296,7 +319,12 @@ export const register: Register = on => {
 		if (e.tool === 'SendMessage') {
 			const sent = e as unknown as { to?: unknown; message?: unknown }
 			const message = String(sent.message ?? '')
-			if (message !== '' && sent.to !== 'main' && !NO_REPLY.test(message)) pendingHandovers++
+			// "MCP [11451e]" and "MCP" are the same session.
+			const to = String(sent.to ?? '').replace(/\s*\[[^\]]*\]$/, '')
+			if (message !== '' && to !== '' && to !== 'main' && !NO_REPLY.test(message)) {
+				pendingHandovers.delete(to)
+				pendingHandovers.set(to, await $.clock.now())
+			}
 		}
 		if ((await read($, status)) === 'question') {
 			await set($, isPeerTurnWhileInactive ? 'inactive' : 'working')
@@ -321,7 +349,7 @@ export const register: Register = on => {
 		else if (asksForTesting) await set($, 'testing')
 		// A reply to another session is not news for you.
 		else if (isPeerTurn) await set($, 'inactive')
-		else if (pendingHandovers > 0) await set($, 'handover')
+		else if (isWaitingOnSession(await $.clock.now())) await set($, 'handover')
 		else if (isWaitingOnBackground) await set($, 'waiting')
 		else if (isLeftForReview) await set($, 'review')
 		else await set($, didPush ? 'inactive' : 'ready')
