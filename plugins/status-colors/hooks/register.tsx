@@ -239,8 +239,9 @@ const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefin
 		// Half of a 3px stroke on the edge is clipped, leaving a 1.5px border.
 		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="none" stroke="${look.color}" stroke-width="3"/>` +
 		`<svg x="${centre}" y="0" overflow="visible">` +
+		// The word itself is real text laid over the picture: text inside the
+		// picture lands on half pixels at some widths and display scalings, and blurs.
 		`<rect x="${-plateWidth / 2}" y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
-		`<text x="0" y="${STRIP_HEIGHT / 2}" text-anchor="middle" dominant-baseline="central" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${look.wordColor ?? '#e6e6e6'}">${word}</text>` +
 		'</svg>'
 	)
 }
@@ -425,19 +426,39 @@ export const register: Register = on => {
 					/>
 				</Box>
 			)
-			// Only the desktop app draws a picture inside a button; VS Code and the
+			// The word is real text laid over the picture: text drawn inside the
+			// picture blurs at some widths and display scalings.
+			const wordText = <Text mono bold size="caption" color={look.wordColor ?? '#e6e6e6'}>{look.label.toUpperCase()}</Text>
+			const word = (isPressableWord: boolean) =>
+				isPressableWord ? (
+					// A button may not hold a floating box, so the floating box holds the
+					// button, stretched over the whole strip.
+					<Box position="absolute" top={0} bottom={0} left={0} right={0} flexDirection="column" alignItems="stretch">
+						<Button key="seen" plain label={look.label} onPress={markSeen}>
+							<Box flexGrow={1} justifyContent="center" alignItems="center">{wordText}</Box>
+						</Button>
+					</Box>
+				) : (
+					<Box position="absolute" top={0} bottom={0} left={0} right={0} justifyContent="center" alignItems="center">
+						{wordText}
+					</Box>
+				)
+			// Only the desktop app draws a box inside a button; VS Code and the
 			// phone draw a button's label alone, so there the strip keeps a tick.
 			if (isPressable && e.surface === 'desktop') {
-				// A button may only hold a still picture; an SVG picture still plays its pulse.
 				return (
-					<Button key="seen" plain label={look.label} onPress={markSeen}>
-						{strip(false)}
-					</Button>
+					<Box flexDirection="column" flexGrow={1}>
+						{strip(true)}
+						{word(true)}
+					</Box>
 				)
 			}
 			return (
 				<Box flexDirection="row" alignItems="center">
-					{strip(true)}
+					<Box flexDirection="column" flexGrow={1}>
+						{strip(true)}
+						{word(false)}
+					</Box>
 					{isPressable ? <Button key="seen" plain label={'✓'} onPress={markSeen} /> : undefined}
 				</Box>
 			)
