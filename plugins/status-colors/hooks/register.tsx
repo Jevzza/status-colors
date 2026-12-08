@@ -219,11 +219,13 @@ const shimmer = (seed: number, look: Shimmer) => {
 // Bold 11px monospace with 1.4px tracking runs about 8px a letter.
 const plateWidthOf = (word: string) => word.length * 8 + 28
 
-// The strip's drawing: `length` "100%" fills the row's width.
-const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, length: string, centre: string) => {
-	const word = look.label.toUpperCase()
-	const plateWidth = plateWidthOf(word)
-	const ground = darken(look.color, 0.85)
+// The strip is three pictures side by side: the striped left and right, which
+// stretch, and the word's plate between them at a fixed, even width. Text drawn
+// inside one stretching picture landed on half pixels at some widths and display
+// scalings, and blurred; in its own fixed-width piece it sits on whole pixels.
+// Stripes run out from the strip's centre, as they did when it was one picture.
+const BORDER = 1.5
+const stripesOf = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, centreX: string) => {
 	let left = ''
 	let right = ''
 	for (let index = 0; index < STRIPES_PER_SIDE; index++) {
@@ -231,25 +233,46 @@ const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefin
 		right += stripe(1, index, look.color, pulseSeconds, shimmers)
 	}
 	return (
-		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="${ground}"/>` +
-		`<svg x="${centre}" y="0" overflow="visible">` +
+		`<svg x="${centreX}" y="0" overflow="visible">` +
 		`<defs><clipPath id="left"><rect x="-2000" width="2000" height="${STRIP_HEIGHT}"/></clipPath>` +
 		`<clipPath id="right"><rect width="2000" height="${STRIP_HEIGHT}"/></clipPath></defs>` +
-		`<g clip-path="url(#left)">${left}</g><g clip-path="url(#right)">${right}</g></svg>` +
-		// Half of a 3px stroke on the edge is clipped, leaving a 1.5px border.
-		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="none" stroke="${look.color}" stroke-width="3"/>` +
-		`<svg x="${centre}" y="0" overflow="visible">` +
-		// The word itself is real text laid over the picture: text inside the
-		// picture lands on half pixels at some widths and display scalings, and blurs.
-		`<rect x="${-plateWidth / 2}" y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
-		'</svg>'
+		`<g clip-path="url(#left)">${left}</g><g clip-path="url(#right)">${right}</g></svg>`
+	)
+}
+const edges = (color: string, sides: { left?: boolean; right?: boolean }) =>
+	`<rect width="100%" height="${BORDER}" fill="${color}"/>` +
+	`<rect y="${STRIP_HEIGHT - BORDER}" width="100%" height="${BORDER}" fill="${color}"/>` +
+	(sides.left ? `<rect width="${BORDER}" height="${STRIP_HEIGHT}" fill="${color}"/>` : '') +
+	(sides.right ? `<svg x="100%" overflow="visible"><rect x="${-BORDER}" width="${BORDER}" height="${STRIP_HEIGHT}" fill="${color}"/></svg>` : '')
+const piece = (width: string, body: string) =>
+	`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${STRIP_HEIGHT}">${body}</svg>`
+
+// `side` -1 is the left piece, 1 the right.
+const sideOfStrip = (look: Look, side: number, pulseSeconds: number, shimmers: Shimmer | undefined) => {
+	const halfPlate = plateWidthOf(look.label.toUpperCase()) / 2
+	return piece(
+		'100%',
+		`<rect width="100%" height="${STRIP_HEIGHT}" fill="${darken(look.color, 0.85)}"/>` +
+			(side < 0
+				? `<svg x="100%" overflow="visible"><g transform="translate(${halfPlate} 0)">${stripesOf(look, pulseSeconds, shimmers, '0')}</g></svg>`
+				: stripesOf(look, pulseSeconds, shimmers, `${-halfPlate}`)) +
+			edges(look.color, side < 0 ? { left: true } : { right: true }),
 	)
 }
 
-const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined) =>
-	`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${STRIP_HEIGHT}">` +
-	flatStrip(look, pulseSeconds, shimmers, '100%', '50%') +
-	'</svg>'
+const middleOfStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined) => {
+	const word = look.label.toUpperCase()
+	const plateWidth = plateWidthOf(word)
+	const ground = darken(look.color, 0.85)
+	return piece(
+		`${plateWidth}`,
+		`<rect width="100%" height="${STRIP_HEIGHT}" fill="${ground}"/>` +
+			stripesOf(look, pulseSeconds, shimmers, `${plateWidth / 2}`) +
+			`<rect y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
+			edges(look.color, {}) +
+			`<text x="${plateWidth / 2}" y="15" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${look.wordColor ?? '#e6e6e6'}">${word}</text>`,
+	)
+}
 
 async function set($: EngineInterface, next: Status) {
 	if ((await read($, status)) === next) return
@@ -416,49 +439,33 @@ export const register: Register = on => {
 				? Math.max(0, Math.round(PULSE_SECONDS - elapsedSeconds))
 				: 0
 			const shimmers = SHIMMER[current]
-			const strip = (isAnimated: boolean) => (
-				<Box flexDirection="column" flexGrow={1}>
-					<Svg
-						source={hatchedStrip(look, pulseSeconds, shimmers)}
-						alt={look.label}
-						height={STRIP_HEIGHT}
-						isInteractive={isAnimated && (pulseSeconds > 0 || shimmers !== undefined) ? true : undefined}
-					/>
-				</Box>
-			)
-			// The word is real text laid over the picture: text drawn inside the
-			// picture blurs at some widths and display scalings.
-			const wordText = <Text mono bold size="caption" color={look.wordColor ?? '#e6e6e6'}>{look.label.toUpperCase()}</Text>
-			const word = (isPressableWord: boolean) =>
-				isPressableWord ? (
-					// A button may not hold a floating box, so the floating box holds the
-					// button, stretched over the whole strip.
-					<Box position="absolute" top={0} bottom={0} left={0} right={0} flexDirection="column" alignItems="stretch">
-						<Button key="seen" plain label={look.label} onPress={markSeen}>
-							<Box flexGrow={1} justifyContent="center" alignItems="center">{wordText}</Box>
-						</Button>
-					</Box>
-				) : (
-					<Box position="absolute" top={0} bottom={0} left={0} right={0} justifyContent="center" alignItems="center">
-						{wordText}
+			const strip = (isAnimated: boolean) => {
+				const animated = isAnimated && (pulseSeconds > 0 || shimmers !== undefined) ? true : undefined
+				return (
+					<Box flexDirection="row" flexGrow={1}>
+						<Box flexDirection="column" flexGrow={1}>
+							<Svg source={sideOfStrip(look, -1, pulseSeconds, shimmers)} alt={look.label} height={STRIP_HEIGHT} isInteractive={animated} />
+						</Box>
+						<Svg source={middleOfStrip(look, pulseSeconds, shimmers)} alt=" " width={plateWidthOf(look.label.toUpperCase())} height={STRIP_HEIGHT} isInteractive={animated} />
+						<Box flexDirection="column" flexGrow={1}>
+							<Svg source={sideOfStrip(look, 1, pulseSeconds, shimmers)} alt=" " height={STRIP_HEIGHT} isInteractive={animated} />
+						</Box>
 					</Box>
 				)
-			// Only the desktop app draws a box inside a button; VS Code and the
+			}
+			// Only the desktop app draws a picture inside a button; VS Code and the
 			// phone draw a button's label alone, so there the strip keeps a tick.
 			if (isPressable && e.surface === 'desktop') {
+				// A button may only hold a still picture; an SVG picture still plays its pulse.
 				return (
-					<Box position="relative" flexDirection="column" flexGrow={1}>
-						{strip(true)}
-						{word(true)}
-					</Box>
+					<Button key="seen" plain label={look.label} onPress={markSeen}>
+						{strip(false)}
+					</Button>
 				)
 			}
 			return (
 				<Box flexDirection="row" alignItems="center">
-					<Box position="relative" flexDirection="column" flexGrow={1}>
-						{strip(true)}
-						{word(false)}
-					</Box>
+					{strip(true)}
 					{isPressable ? <Button key="seen" plain label={'✓'} onPress={markSeen} /> : undefined}
 				</Box>
 			)
