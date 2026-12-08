@@ -447,7 +447,7 @@ export const register: Register = on => {
 			// phone draw a button's label alone, so there the strip keeps a tick.
 			if (isPressable && e.surface === 'desktop') {
 				return (
-					<Box flexDirection="column" flexGrow={1}>
+					<Box position="relative" flexDirection="column" flexGrow={1}>
 						{strip(true)}
 						{word(true)}
 					</Box>
@@ -455,7 +455,7 @@ export const register: Register = on => {
 			}
 			return (
 				<Box flexDirection="row" alignItems="center">
-					<Box flexDirection="column" flexGrow={1}>
+					<Box position="relative" flexDirection="column" flexGrow={1}>
 						{strip(true)}
 						{word(false)}
 					</Box>
