@@ -442,12 +442,12 @@ export const register: Register = on => {
 			const strip = (isAnimated: boolean) => {
 				const animated = isAnimated && (pulseSeconds > 0 || shimmers !== undefined) ? true : undefined
 				return (
-					<Box flexDirection="row" flexGrow={1}>
-						<Box flexDirection="column" flexGrow={1}>
+					<Box flexDirection="row" flexWrap="nowrap" flexGrow={1} flexShrink={1} minWidth={0}>
+						<Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
 							<Svg source={sideOfStrip(look, -1, pulseSeconds, shimmers)} alt={look.label} height={STRIP_HEIGHT} isInteractive={animated} />
 						</Box>
 						<Svg source={middleOfStrip(look, pulseSeconds, shimmers)} alt=" " width={plateWidthOf(look.label.toUpperCase())} height={STRIP_HEIGHT} isInteractive={animated} />
-						<Box flexDirection="column" flexGrow={1}>
+						<Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
 							<Svg source={sideOfStrip(look, 1, pulseSeconds, shimmers)} alt=" " height={STRIP_HEIGHT} isInteractive={animated} />
 						</Box>
 					</Box>
@@ -464,7 +464,7 @@ export const register: Register = on => {
 				)
 			}
 			return (
-				<Box flexDirection="row" alignItems="center">
+				<Box flexDirection="row" flexWrap="nowrap" alignItems="center">
 					{strip(true)}
 					{isPressable ? <Button key="seen" plain label={'✓'} onPress={markSeen} /> : undefined}
 				</Box>
