@@ -389,8 +389,9 @@ export const register: Register = on => {
 		else if (endsWithQuestion(e.answer)) await set($, 'question')
 		else if (isBlocked) await set($, 'blocked')
 		else if (asksForTesting) await set($, 'testing')
-		// A reply to another session is not news for you.
-		else if (isPeerTurn) await set($, 'inactive')
+		// A reply to another session is not news for you, unless it left an agent,
+		// build or other job running: that shows as waiting like any other turn.
+		else if (isPeerTurn && !isWaitingOnBackground) await set($, 'inactive')
 		else if (isWaitingOnSession(await $.clock.now())) await set($, 'handover')
 		else if (isWaitingOnBackground) await set($, 'waiting')
 		else if (isLeftForReview) await set($, 'review')

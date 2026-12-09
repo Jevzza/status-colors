@@ -84,3 +84,21 @@ test('the purple strip names what it is waiting on', async ($, on) => {
 		await ui.unmount()
 	}
 })
+
+test('another session waking an Inactive session that starts an agent shows Waiting on Agent', async ($, on) => {
+	on('session.start', (_, e) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: 1000 }))
+	on('clock.every', () => ({ value: undefined }))
+	on('prompt.submit', (_, e) => ({ text: e.text }))
+	on('turn.start', (_, e) => ({ turnId: e.turnId }))
+	on('turn.complete', () => ({ text: '' }))
+	on('classic.Stop', () => ({}))
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	await ($ as any).prompt.submit({ text: 'Overseer: look into this.', origin: { kind: 'peer' } })
+	await ($ as any).turn.start({ turnId: 't1' })
+	await ($ as any).classic.Stop({ background_tasks: [{ type: 'workflow', status: 'running', description: 'Review' }], session_crons: [] })
+	await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
+	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	expect((await ui.find({ type: 'Svg' }))?.props?.alt).toBe('Waiting on Agent')
+	await ui.unmount()
+})

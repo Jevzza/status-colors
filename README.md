@@ -76,7 +76,7 @@ Rules worth knowing:
 - While Working or Waiting on anything in the background, a few stripes glow and fade slowly at random, so the strip looks alive without catching your eye.
 - A Ready that nobody touches for an hour turns Inactive by itself.
 - A turn that ends with `git push` goes straight to Inactive, since there is nothing left to read.
-- A turn started by another session's message keeps an Inactive session Inactive, unless it brings a question, something to test, or an error.
+- A turn started by another session's message keeps an Inactive session Inactive, unless it brings a question, something to test, an error, or leaves an agent, build or other job running (then it shows Waiting on …).
 
 ## How it decides
 
