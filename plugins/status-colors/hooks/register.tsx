@@ -61,9 +61,8 @@ const PEER_ORIGINS = ['peer', 'peer-send-message']
 const ASKS_FOR_TESTING =
 	/\b(for you to (try|test|check|review|look|see)|left (it )?(open|running|up) for you|open for you|ready for (you|your|user) ?(to )?(test|try|review|check)|ready to test|give it a (try|test|go)|please (test|try|check)|try it (out|now)|hands-on test)/i
 
-// Set when a tool call was refused by the permission check this turn.
-let wasDenied = false
-// A reply saying the work cannot go on without you.
+// A reply saying the work cannot go on without you. A refused tool call alone
+// is not enough: a session that found another way and finished is not stuck.
 const SAYS_BLOCKED =
 	/\b(blocked (on|by)|(can't|cannot|can not) (continue|go on|proceed) (until|without)|needs? (you|your) to (sign in|log in|approve|allow|run|authori[sz]e)|was (denied|blocked) by the permission)/i
 
@@ -307,7 +306,6 @@ export const register: Register = on => {
 			isWaitingOnBackground = false
 			isLeftForReview = false
 			didPush = false
-			wasDenied = false
 			hitUsageLimit = false
 			if (!isPeerTurnWhileInactive) await set($, 'working')
 		}
@@ -345,12 +343,6 @@ export const register: Register = on => {
 		return next(e)
 	})
 
-	// A tool call the permission check refused.
-	on('classic.PermissionDenied', async ($, e, next) => {
-		wasDenied = true
-		return next(e)
-	})
-
 	on('tool.call', async ($, e, next) => {
 		if (e.tool === 'AskUserQuestion') await set($, 'question')
 		if (e.tool === 'Bash' || e.tool === 'PowerShell') {
@@ -382,7 +374,7 @@ export const register: Register = on => {
 		// a reply explaining the strip must not light it.
 		const spoken = e.answer.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, '')
 		const asksForTesting = ASKS_FOR_TESTING.test(spoken)
-		const isBlocked = wasDenied || SAYS_BLOCKED.test(e.answer)
+		const isBlocked = SAYS_BLOCKED.test(spoken)
 		if (hitUsageLimit) await set($, 'usage')
 		else if (e.reason === 'error' || e.reason === 'refusal') await set($, 'error')
 		// A question wins over blocked and testing: it waits on an answer.
