@@ -263,7 +263,10 @@ const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | unde
 async function set($: EngineInterface, next: Status) {
 	if ((await read($, status)) === next) return
 	changedAtMs = await $.clock.now()
-	await update($, status, () => next)
+	// Kept with the conversation: when Claude Code restarts the session (an
+	// update, the app bringing it back), the strip comes back as it was rather
+	// than starting over as Inactive.
+	await update($, status, () => next, { lasts: 'transcript' })
 }
 
 // A Ready nobody has touched for an hour goes Inactive by itself.
@@ -320,7 +323,7 @@ export const register: Register = on => {
 		isLeftForReview = tasks.some(isLeftOpen)
 		if (isWaitingOnBackground) {
 			const kinds = tasks.filter(isSomethingToWaitOn).map(kindOfWait)
-			await update($, waitingOn, () => WAITING_ON.find((kind) => kinds.includes(kind)) ?? 'Background Task')
+			await update($, waitingOn, () => WAITING_ON.find((kind) => kinds.includes(kind)) ?? 'Background Task', { lasts: 'transcript' })
 		}
 		if (isWaitingOnBackground && (await read($, status)) === 'ready') await set($, 'waiting')
 		else if (isLeftForReview && (await read($, status)) === 'ready') await set($, 'review')
