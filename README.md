@@ -51,7 +51,7 @@ Already inside a Claude Code chat in the terminal? Type this instead, then `/rel
 
 ## What it looks like
 
-<p align="center"><img src="assets/states.gif" alt="Every status strip: Working, Ready, Question, Ready for User Testing, Review, Waiting on Build, Waiting on Tests, Waiting on Agent, Waiting on Background Task, Waiting on Session, Blocked, Usage Limit Reached, Error, Inactive"></p>
+<p align="center"><img src="assets/states.gif" alt="Every status strip: Working, Ready, Question, Ready for User Testing, Review, Waiting on Build, Waiting on Tests, Waiting on Agent, Waiting on Background Task, Waiting on Session, Waiting on Schedule with its countdown, Blocked, Usage Limit Reached, Error, Inactive"></p>
 
 ## What the colours mean
 
