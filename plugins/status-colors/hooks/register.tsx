@@ -14,6 +14,16 @@ const waitingOn = atom({ plugin: 'status-colors', key: 'waitingOn' } as const, '
 	shape: 'waiting-on-1',
 })
 
+// When the next scheduled run is due (0: none, or its timing could not be read),
+// and a counter bumped each second so the countdown redraws.
+const nextRunAt = atom({ plugin: 'status-colors', key: 'nextRunAt' } as const, 0, { shape: 'next-run-at-1' })
+const tick = atom({ plugin: 'status-colors', key: 'tick' } as const, 0, { shape: 'tick-1' })
+// Windows scheduled tasks this session created (schtasks /create,
+// Register-ScheduledTask); Windows is asked when each next runs.
+const windowsTasks = atom({ plugin: 'status-colors', key: 'windowsTasks' } as const, [] as readonly string[], {
+	shape: 'windows-tasks-1',
+})
+
 type Look = { color: string; label: string; wordColor?: string }
 
 const LOOK: Record<Status, Look> = {
@@ -31,6 +41,9 @@ const LOOK: Record<Status, Look> = {
 	waiting: { color: '#a778d6', label: 'Waiting on Background Task' },
 	// Work was handed to another Claude session and its reply has not come back.
 	handover: { color: '#c2722e', label: 'Waiting on Session' },
+	// Nothing runs; the session comes back by itself at its next scheduled run
+	// (/loop, a timed wake-up, a scheduled task). A countdown sits at the right.
+	scheduled: { color: '#b08a3e', label: 'Waiting on Schedule' },
 	// A program was launched and left running for you to look at.
 	review: { color: '#1ec8c8', label: 'Review' },
 	// The reply hands you something to try by hand. Hot magenta, unlike every
@@ -46,6 +59,132 @@ const PUSH_COMMAND = /\bgit\s+push\b/
 
 // Set when the turn ends with a build, check or agent still running.
 let isWaitingOnBackground = false
+
+// Set when the turn ends with a scheduled run still to come.
+let isWaitingOnSchedule = false
+
+// One field of a cron schedule ("*", "*/5", "1-5", "0,30", "10-50/10") as the
+// set of values it allows, from `low` to `high`; undefined if it can't be read.
+const cronField = (field: string, low: number, high: number): Set<number> | undefined => {
+	const allowed = new Set<number>()
+	for (const part of field.split(',')) {
+		const match = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part)
+		if (match === null) return undefined
+		const step = match[4] === undefined ? 1 : Number(match[4])
+		const from = match[1] === '*' ? low : Number(match[2])
+		const to = match[1] === '*' ? high : match[3] === undefined ? (match[4] === undefined ? from : high) : Number(match[3])
+		if (step < 1 || from < low || to > high || from > to) return undefined
+		for (let value = from; value <= to; value += step) allowed.add(value)
+	}
+	return allowed
+}
+
+// The first minute after `afterMs` that a five-field cron schedule ("30 14 * * 1-5")
+// runs, in local time; undefined if it can't be read or nothing comes within a year.
+const nextCronRun = (schedule: string, afterMs: number): number | undefined => {
+	const [minuteField, hourField, dayField, monthField, weekdayField, ...extra] = schedule.trim().split(/\s+/)
+	if (weekdayField === undefined || extra.length > 0) return undefined
+	const minutes = cronField(minuteField ?? '', 0, 59)
+	const hours = cronField(hourField ?? '', 0, 23)
+	const days = cronField(dayField ?? '', 1, 31)
+	const months = cronField(monthField ?? '', 1, 12)
+	const weekdays = cronField(weekdayField.replace(/\b7\b/g, '0'), 0, 6)
+	if (!minutes || !hours || !days || !months || !weekdays) return undefined
+	// Cron's own rule: with both day of month and day of week limited, either may match.
+	const dayIsAny = dayField === '*'
+	const weekdayIsAny = weekdayField === '*'
+	const at = new Date(afterMs)
+	at.setSeconds(0, 0)
+	at.setMinutes(at.getMinutes() + 1)
+	for (let day = 0; day < 366; day++) {
+		const dayMatches = dayIsAny || weekdayIsAny
+			? days.has(at.getDate()) && weekdays.has(at.getDay())
+			: days.has(at.getDate()) || weekdays.has(at.getDay())
+		if (months.has(at.getMonth() + 1) && dayMatches) {
+			for (let hour = at.getHours(); hour < 24; hour++) {
+				if (!hours.has(hour)) continue
+				const firstMinute = hour === at.getHours() ? at.getMinutes() : 0
+				for (let minute = firstMinute; minute < 60; minute++) {
+					if (minutes.has(minute)) {
+						const run = new Date(at)
+						run.setHours(hour, minute, 0, 0)
+						return run.getTime()
+					}
+				}
+			}
+		}
+		at.setDate(at.getDate() + 1)
+		at.setHours(0, 0, 0, 0)
+	}
+	return undefined
+}
+
+// The names of the Windows scheduled tasks a shell command creates. Git Bash
+// writes schtasks' switches with two slashes (//create //tn).
+const createdWindowsTasks = (command: string): string[] => {
+	const names: string[] = []
+	const add = (pattern: RegExp) => {
+		for (const match of command.matchAll(pattern)) {
+			const name = match[1] ?? match[2] ?? match[3]
+			if (name !== undefined && !name.startsWith('$')) names.push(name.split('\\').pop() ?? name)
+		}
+	}
+	if (/\bschtasks(\.exe)?\b/i.test(command) && /\/{1,2}create\b/i.test(command)) {
+		add(/\/{1,2}tn\s+(?:"([^"]+)"|'([^']+)'|([^\s"';]+))/gi)
+	}
+	if (/\bRegister-ScheduledTask\b/i.test(command)) {
+		add(/-TaskName\s+(?:"([^"]+)"|'([^']+)'|([^\s"';]+))/gi)
+	}
+	return names
+}
+
+// When each named Windows scheduled task next runs, from Windows itself. A task
+// that is gone, or has no run to come, is left out.
+const windowsNextRuns = async ($: EngineInterface, names: readonly string[]): Promise<Map<string, number>> => {
+	const runs = new Map<string, number>()
+	if (names.length === 0) return runs
+	const quoted = names.map((name) => `'${name.replace(/'/g, "''")}'`).join(',')
+	const script =
+		`foreach ($n in @(${quoted})) { $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue; ` +
+		`if ($t) { $i = $t | Get-ScheduledTaskInfo; if ($i.NextRunTime) { $n + '|' + $i.NextRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') + 'Z' } } }`
+	try {
+		const { stdout } = await $.process.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 15000 })
+		for (const line of stdout.split(/\r?\n/)) {
+			const bar = line.lastIndexOf('|')
+			if (bar < 0) continue
+			const at = Date.parse(line.slice(bar + 1).trim())
+			if (!Number.isNaN(at)) runs.set(line.slice(0, bar), at)
+		}
+	} catch {
+		// Not Windows, or PowerShell would not answer: no Windows tasks to wait on.
+	}
+	return runs
+}
+
+// The soonest run to come of this session's Windows scheduled tasks; forgets
+// the ones with none.
+const nextWindowsRun = async ($: EngineInterface): Promise<number | undefined> => {
+	const names = await read($, windowsTasks)
+	if (names.length === 0) return undefined
+	const now = await $.clock.now()
+	const runs = await windowsNextRuns($, names)
+	await update($, windowsTasks, () => names.filter((name) => runs.has(name)))
+	const future = [...runs.values()].filter((at) => at > now)
+	return future.length > 0 ? Math.min(...future) : undefined
+}
+
+// Set when the only thing running in the background is a watcher or other
+// unnamed job and a scheduled run is to come: the schedule is what is shown.
+let hidBackgroundTask = false
+
+// Time left to the next run: "12:04", or "1:12:04" from an hour up.
+const countdown = (msLeft: number) => {
+	const seconds = Math.max(0, Math.ceil(msLeft / 1000))
+	const hours = Math.floor(seconds / 3600)
+	const minutes = Math.floor((seconds % 3600) / 60)
+	const rest = String(seconds % 60).padStart(2, '0')
+	return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
+}
 
 // Set when the turn ends with a program launched and left open to look at.
 let isLeftForReview = false
@@ -219,7 +358,20 @@ const shimmer = (seed: number, look: Shimmer) => {
 const plateWidthOf = (word: string) => word.length * 8 + 28
 
 // The strip's drawing: `length` "100%" fills the row's width.
-const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, length: string, centre: string) => {
+// The countdown at the strip's right-hand end: the word's lettering on its own
+// dark plate, 6px in from the border.
+const RIGHT_INSET = 6
+const rightText = (text: string, color: string, ground: string) => {
+	const plateWidth = plateWidthOf(text)
+	return (
+		`<svg x="100%" y="0" overflow="visible">` +
+		`<rect x="${-RIGHT_INSET - plateWidth}" y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
+		`<text x="${-RIGHT_INSET - 14}" y="15" text-anchor="end" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${color}">${text}</text>` +
+		'</svg>'
+	)
+}
+
+const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, length: string, centre: string, rightWords = '') => {
 	const word = look.label.toUpperCase()
 	const plateWidth = plateWidthOf(word)
 	const ground = darken(look.color, 0.85)
@@ -243,7 +395,8 @@ const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefin
 		// a pixel at odd strip widths, where the centre falls between two pixels.
 		// Off whole pixels it blurs on screens that smooth text in grey.
 		`<text class="word" x="0" y="15" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${look.wordColor ?? '#e6e6e6'}">${word}</text>` +
-		'</svg>'
+		'</svg>' +
+		(rightWords === '' ? '' : rightText(rightWords, look.wordColor ?? '#e6e6e6', ground))
 	)
 }
 
@@ -254,10 +407,10 @@ for (let width = 101; width < 2000; width += 2) {
 }
 oddWidthNudge += '</style>'
 
-const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined) =>
+const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, rightWords = '') =>
 	`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${STRIP_HEIGHT}">` +
 	oddWidthNudge +
-	flatStrip(look, pulseSeconds, shimmers, '100%', '50%') +
+	flatStrip(look, pulseSeconds, shimmers, '100%', '50%', rightWords) +
 	'</svg>'
 
 async function set($: EngineInterface, next: Status) {
@@ -276,8 +429,22 @@ export const register: Register = on => {
 		if (changedAtMs === 0) changedAtMs = await $.clock.now()
 		$.clock.every(READY_CHECK_MS, () => {
 			void (async () => {
-				if ((await read($, status)) !== 'ready') return
-				if ((await $.clock.now()) - changedAtMs >= READY_EXPIRES_MS) await set($, 'inactive')
+				const current = await read($, status)
+				if (current === 'ready' && (await $.clock.now()) - changedAtMs >= READY_EXPIRES_MS) await set($, 'inactive')
+				// Once a Windows scheduled task has run, count down to its next run, or
+				// stop waiting on it when there is none.
+				if (current === 'scheduled' && (await read($, nextRunAt)) <= (await $.clock.now())) {
+					const run = await nextWindowsRun($)
+					if (run !== undefined) await update($, nextRunAt, () => run)
+					else if ((await read($, windowsTasks)).length === 0) await set($, hidBackgroundTask ? 'waiting' : 'inactive')
+				}
+			})()
+		})
+		// The countdown redraws once a second, only while it shows.
+		$.clock.every(1000, () => {
+			void (async () => {
+				if ((await read($, status)) !== 'scheduled' || (await read($, nextRunAt)) === 0) return
+				await update($, tick, (count) => count + 1)
 			})()
 		})
 		return next(e)
@@ -304,6 +471,7 @@ export const register: Register = on => {
 	on('turn.start', async ($, e, next) => {
 		if (e.agentId === undefined) {
 			isWaitingOnBackground = false
+			isWaitingOnSchedule = false
 			isLeftForReview = false
 			didPush = false
 			hitUsageLimit = false
@@ -315,14 +483,31 @@ export const register: Register = on => {
 	// The end of a main-loop turn; lists the background work still in flight.
 	on('classic.Stop', async ($, e, next) => {
 		const tasks = e.background_tasks ?? []
-		// A scheduled wake-up (ScheduleWakeup, /loop) means the session comes back by itself.
-		isWaitingOnBackground = tasks.some(isSomethingToWaitOn) || (e.session_crons ?? []).length > 0
+		isWaitingOnBackground = tasks.some(isSomethingToWaitOn)
+		// A scheduled run still to come (/loop, a timed wake-up, a scheduled task):
+		// the session comes back by itself. The soonest one is counted down to.
+		// A Windows scheduled task the session created counts too.
+		const crons = e.session_crons ?? []
+		const now = await $.clock.now()
+		const runs = crons.map((cron) => nextCronRun(cron.schedule, now)).filter((run): run is number => run !== undefined)
+		const windowsRun = await nextWindowsRun($)
+		if (windowsRun !== undefined) runs.push(windowsRun)
+		isWaitingOnSchedule = crons.length > 0 || windowsRun !== undefined
 		isLeftForReview = tasks.some(isLeftOpen)
+		hidBackgroundTask = false
 		if (isWaitingOnBackground) {
 			const kinds = tasks.filter(isSomethingToWaitOn).map(kindOfWait)
-			await update($, waitingOn, () => WAITING_ON.find((kind) => kinds.includes(kind)) ?? 'Background Task')
+			const kind = WAITING_ON.find((each) => kinds.includes(each)) ?? 'Background Task'
+			await update($, waitingOn, () => kind)
+			// A build, test or agent outranks the schedule; a watcher or other unnamed job does not.
+			if (kind === 'Background Task' && isWaitingOnSchedule) {
+				isWaitingOnBackground = false
+				hidBackgroundTask = true
+			}
 		}
+		if (isWaitingOnSchedule) await update($, nextRunAt, () => (runs.length > 0 ? Math.min(...runs) : 0))
 		if (isWaitingOnBackground && (await read($, status)) === 'ready') await set($, 'waiting')
+		else if (isWaitingOnSchedule && (await read($, status)) === 'ready') await set($, 'scheduled')
 		else if (isLeftForReview && (await read($, status)) === 'ready') await set($, 'review')
 		return next(e)
 	})
@@ -350,6 +535,12 @@ export const register: Register = on => {
 		}
 		if (e.tool === 'Skill' && e.skill === 'push') didPush = true
 		const ran = await next(e)
+		if (e.tool === 'Bash' || e.tool === 'PowerShell') {
+			const created = createdWindowsTasks(String(e.command ?? ''))
+			if (created.length > 0) {
+				await update($, windowsTasks, (names) => [...names.filter((name) => !created.includes(name)), ...created])
+			}
+		}
 		if (e.tool === 'SendMessage') {
 			const sent = e as unknown as { to?: unknown; message?: unknown }
 			const message = String(sent.message ?? '')
@@ -383,9 +574,10 @@ export const register: Register = on => {
 		else if (asksForTesting) await set($, 'testing')
 		// A reply to another session is not news for you, unless it left an agent,
 		// build or other job running: that shows as waiting like any other turn.
-		else if (isPeerTurn && !isWaitingOnBackground) await set($, 'inactive')
+		else if (isPeerTurn && !isWaitingOnBackground && !isWaitingOnSchedule && !hidBackgroundTask) await set($, 'inactive')
 		else if (isWaitingOnSession(await $.clock.now())) await set($, 'handover')
 		else if (isWaitingOnBackground) await set($, 'waiting')
+		else if (isWaitingOnSchedule) await set($, 'scheduled')
 		else if (isLeftForReview) await set($, 'review')
 		else await set($, didPush ? 'inactive' : 'ready')
 		return next(e)
@@ -406,6 +598,10 @@ export const register: Register = on => {
 		const { Box, Text, Button } = elements
 		const current = await read($, status)
 		const look = current === 'waiting' ? { ...LOOK.waiting, label: `Waiting on ${await read($, waitingOn)}` } : LOOK[current]
+		// Waiting on Schedule counts down to the next run; reading the tick redraws it each second.
+		await read($, tick)
+		const runAt = current === 'scheduled' ? await read($, nextRunAt) : 0
+		const timeLeft = runAt === 0 ? '' : countdown(runAt - (await $.clock.now()))
 		// States that only want to be seen can be pressed: pressing the strip says
 		// "seen", and it goes quiet.
 		const isPressable = current === 'ready' || current === 'review' || current === 'testing'
@@ -422,7 +618,7 @@ export const register: Register = on => {
 			const strip = (isAnimated: boolean) => (
 				<Box flexDirection="column" flexGrow={1}>
 					<Svg
-						source={hatchedStrip(look, pulseSeconds, shimmers)}
+						source={hatchedStrip(look, pulseSeconds, shimmers, timeLeft)}
 						alt={look.label}
 						height={STRIP_HEIGHT}
 						isInteractive={isAnimated && (pulseSeconds > 0 || shimmers !== undefined) ? true : undefined}
@@ -448,7 +644,7 @@ export const register: Register = on => {
 		}
 		const word = (
 			<Text bold color="#202020" backgroundColor={look.color}>
-				{look.label}
+				{timeLeft === '' ? look.label : `${look.label}  ${timeLeft}`}
 			</Text>
 		)
 		return (
