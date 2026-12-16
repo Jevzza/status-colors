@@ -420,8 +420,9 @@ const plateWidthOf = (word: string) => word.length * 8 + 28
 const RIGHT_INSET = 6
 // Consolas 11px bold with 1.4px tracking measured 7.4px a letter in Chrome.
 const RIGHT_LETTER_WIDTH = 7.4
+const rightPlateWidthOf = (text: string) => Math.ceil(text.length * RIGHT_LETTER_WIDTH) + 28
 const rightText = (text: string, color: string, ground: string) => {
-	const plateWidth = Math.ceil(text.length * RIGHT_LETTER_WIDTH) + 28
+	const plateWidth = rightPlateWidthOf(text)
 	return (
 		`<svg x="100%" y="0" overflow="visible">` +
 		`<rect x="${-RIGHT_INSET - plateWidth}" y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
@@ -434,6 +435,9 @@ const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefin
 	const word = look.label.toUpperCase()
 	const plateWidth = plateWidthOf(word)
 	const ground = darken(look.color, 0.85)
+	// With words at the right end, the word and the split of the hatch move left by
+	// half their plate, so on a narrow strip the two sit side by side, not on top.
+	const shift = rightWords === '' ? 0 : Math.round((rightPlateWidthOf(rightWords) + RIGHT_INSET) / 2)
 	let left = ''
 	let right = ''
 	for (let index = 0; index < STRIPES_PER_SIDE; index++) {
@@ -442,19 +446,20 @@ const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefin
 	}
 	return (
 		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="${ground}"/>` +
+		`<g transform="translate(${-shift} 0)">` +
 		`<svg x="${centre}" y="0" overflow="visible">` +
 		`<defs><clipPath id="left"><rect x="-2000" width="2000" height="${STRIP_HEIGHT}"/></clipPath>` +
 		`<clipPath id="right"><rect width="2000" height="${STRIP_HEIGHT}"/></clipPath></defs>` +
-		`<g clip-path="url(#left)">${left}</g><g clip-path="url(#right)">${right}</g></svg>` +
+		`<g clip-path="url(#left)">${left}</g><g clip-path="url(#right)">${right}</g></svg></g>` +
 		// Half of a 3px stroke on the edge is clipped, leaving a 1.5px border.
 		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="none" stroke="${look.color}" stroke-width="3"/>` +
-		`<svg x="${centre}" y="0" overflow="visible">` +
+		`<g transform="translate(${-shift} 0)"><svg x="${centre}" y="0" overflow="visible">` +
 		`<rect x="${-plateWidth / 2}" y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
 		// The word sits on whole pixels: its baseline on a whole row, and nudged half
 		// a pixel at odd strip widths, where the centre falls between two pixels.
 		// Off whole pixels it blurs on screens that smooth text in grey.
 		`<text class="word" x="0" y="15" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${look.wordColor ?? '#e6e6e6'}">${word}</text>` +
-		'</svg>' +
+		'</svg></g>' +
 		(rightWords === '' ? '' : rightText(rightWords, look.wordColor ?? '#e6e6e6', ground))
 	)
 }
