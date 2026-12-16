@@ -305,12 +305,13 @@ const kindOfWait = (task: BackgroundTask): WaitingOn => {
 
 // The job named at the right of the purple strip: its description, or its command
 // when it has none; cut to fit, with how many more are running.
-const NAME_LENGTH = 48
+// Short enough to stay clear of the centre word on a strip about 600px wide.
+const NAME_LENGTH = 20
 const nameOfWait = (tasks: BackgroundTask[]) => {
 	const first = tasks[0]
 	if (first === undefined) return ''
 	const words = (first.description.trim() || withoutFolders(first.command ?? '').trim()).replace(/\s+/g, ' ')
-	const name = words.length > NAME_LENGTH ? `${words.slice(0, NAME_LENGTH - 1)}…` : words
+	const name = words.length > NAME_LENGTH ? `${words.slice(0, NAME_LENGTH - 1).trimEnd()}…` : words
 	return tasks.length > 1 ? `${name} +${tasks.length - 1}` : name
 }
 
@@ -413,17 +414,16 @@ const plateWidthOf = (word: string) => word.length * 8 + 28
 
 // The strip's drawing: `length` "100%" fills the row's width.
 // The countdown, or the job waited on, at the strip's right-hand end: the word's
-// lettering on its own dark plate, 6px in from the border. A strip too narrow to
-// hold it clear of the centre word leaves it out.
+// lettering on its own dark plate, 6px in from the border. No width rule hides it:
+// VS Code draws the strip as a picture narrower than it shows, so one hid the
+// countdown on every strip there (2026-12-15).
 const RIGHT_INSET = 6
 // Consolas 11px bold with 1.4px tracking measured 7.4px a letter in Chrome.
 const RIGHT_LETTER_WIDTH = 7.4
-const rightText = (text: string, color: string, ground: string, centrePlateWidth: number) => {
+const rightText = (text: string, color: string, ground: string) => {
 	const plateWidth = Math.ceil(text.length * RIGHT_LETTER_WIDTH) + 28
-	const narrowest = centrePlateWidth + 2 * (plateWidth + RIGHT_INSET + 8)
 	return (
-		`<style>@media(max-width:${narrowest}px){.right{display:none}}</style>` +
-		`<svg class="right" x="100%" y="0" overflow="visible">` +
+		`<svg x="100%" y="0" overflow="visible">` +
 		`<rect x="${-RIGHT_INSET - plateWidth}" y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
 		`<text x="${-RIGHT_INSET - 14}" y="15" text-anchor="end" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${color}">${escapeXml(text)}</text>` +
 		'</svg>'
@@ -455,7 +455,7 @@ const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefin
 		// Off whole pixels it blurs on screens that smooth text in grey.
 		`<text class="word" x="0" y="15" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${look.wordColor ?? '#e6e6e6'}">${word}</text>` +
 		'</svg>' +
-		(rightWords === '' ? '' : rightText(rightWords, look.wordColor ?? '#e6e6e6', ground, plateWidth))
+		(rightWords === '' ? '' : rightText(rightWords, look.wordColor ?? '#e6e6e6', ground))
 	)
 }
 

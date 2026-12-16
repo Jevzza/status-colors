@@ -100,7 +100,7 @@ test('the purple strip names the job at its right, and how many more', async ($,
 	await ($ as any).classic.Stop({ background_tasks: tasks, session_crons: [] })
 	await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
 	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
-	expect(String((await ui.find({ type: 'Svg' }))?.props?.source)).toContain('>Watch the &lt;render&gt; log +1</text>')
+	expect(String((await ui.find({ type: 'Svg' }))?.props?.source)).toContain('>Watch the &lt;render&gt;… +1</text>')
 	await ui.unmount()
 })
 
