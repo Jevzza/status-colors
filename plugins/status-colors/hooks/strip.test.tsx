@@ -85,6 +85,25 @@ test('the purple strip names what it is waiting on', async ($, on) => {
 	}
 })
 
+test('the purple strip names the job at its right, and how many more', async ($, on) => {
+	on('session.start', (_, e) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: 1000 }))
+	on('clock.every', () => ({ value: undefined }))
+	on('turn.complete', () => ({ text: '' }))
+	on('classic.Stop', () => ({}))
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	const tasks = [
+		{ type: 'monitor', status: 'running', description: 'Watch the <render> log' },
+		{ type: 'shell', status: 'running', command: 'python train.py', description: 'Train pass 18' },
+		{ type: 'shell', status: 'running', command: 'python -m server 8768', description: 'Review server' },
+	]
+	await ($ as any).classic.Stop({ background_tasks: tasks, session_crons: [] })
+	await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
+	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	expect(String((await ui.find({ type: 'Svg' }))?.props?.source)).toContain('>Watch the &lt;render&gt; log +1</text>')
+	await ui.unmount()
+})
+
 test('another session waking an Inactive session that starts an agent shows Waiting on Agent', async ($, on) => {
 	on('session.start', (_, e) => ({ cwd: e.cwd }))
 	on('clock.now', () => ({ value: 1000 }))

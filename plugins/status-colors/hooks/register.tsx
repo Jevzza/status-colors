@@ -13,6 +13,9 @@ type WaitingOn = (typeof WAITING_ON)[number]
 const waitingOn = atom({ plugin: 'status-colors', key: 'waitingOn' } as const, 'Background Task' as WaitingOn, {
 	shape: 'waiting-on-1',
 })
+// The job the purple strip counts, by its own description, shown at its right:
+// so a strip left purple says what Claude Code still lists as running.
+const waitingFor = atom({ plugin: 'status-colors', key: 'waitingFor' } as const, '', { shape: 'waiting-for-1' })
 
 // When the next scheduled run is due (0: none, or its timing could not be read),
 // and a counter bumped each second so the countdown redraws.
@@ -263,6 +266,20 @@ const kindOfWait = (task: BackgroundTask): WaitingOn => {
 	return 'Background Task'
 }
 
+// The job named at the right of the purple strip: its description, or its command
+// when it has none; cut to fit, with how many more are running.
+const NAME_LENGTH = 48
+const nameOfWait = (tasks: BackgroundTask[]) => {
+	const first = tasks[0]
+	if (first === undefined) return ''
+	const words = (first.description.trim() || withoutFolders(first.command ?? '').trim()).replace(/\s+/g, ' ')
+	const name = words.length > NAME_LENGTH ? `${words.slice(0, NAME_LENGTH - 1)}…` : words
+	return tasks.length > 1 ? `${name} +${tasks.length - 1}` : name
+}
+
+// Text set inside the strip's SVG picture.
+const escapeXml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
+
 const isSomethingToWaitOn = (task: BackgroundTask) => {
 	if (!isRunning(task)) return false
 	// A monitor is Claude watching for something to finish: always waiting.
@@ -358,15 +375,20 @@ const shimmer = (seed: number, look: Shimmer) => {
 const plateWidthOf = (word: string) => word.length * 8 + 28
 
 // The strip's drawing: `length` "100%" fills the row's width.
-// The countdown at the strip's right-hand end: the word's lettering on its own
-// dark plate, 6px in from the border.
+// The countdown, or the job waited on, at the strip's right-hand end: the word's
+// lettering on its own dark plate, 6px in from the border. A strip too narrow to
+// hold it clear of the centre word leaves it out.
 const RIGHT_INSET = 6
-const rightText = (text: string, color: string, ground: string) => {
-	const plateWidth = plateWidthOf(text)
+// Consolas 11px bold with 1.4px tracking measured 7.4px a letter in Chrome.
+const RIGHT_LETTER_WIDTH = 7.4
+const rightText = (text: string, color: string, ground: string, centrePlateWidth: number) => {
+	const plateWidth = Math.ceil(text.length * RIGHT_LETTER_WIDTH) + 28
+	const narrowest = centrePlateWidth + 2 * (plateWidth + RIGHT_INSET + 8)
 	return (
-		`<svg x="100%" y="0" overflow="visible">` +
+		`<style>@media(max-width:${narrowest}px){.right{display:none}}</style>` +
+		`<svg class="right" x="100%" y="0" overflow="visible">` +
 		`<rect x="${-RIGHT_INSET - plateWidth}" y="3" width="${plateWidth}" height="${STRIP_HEIGHT - 6}" fill="${ground}"/>` +
-		`<text x="${-RIGHT_INSET - 14}" y="15" text-anchor="end" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${color}">${text}</text>` +
+		`<text x="${-RIGHT_INSET - 14}" y="15" text-anchor="end" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${color}">${escapeXml(text)}</text>` +
 		'</svg>'
 	)
 }
@@ -396,7 +418,7 @@ const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefin
 		// Off whole pixels it blurs on screens that smooth text in grey.
 		`<text class="word" x="0" y="15" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${look.wordColor ?? '#e6e6e6'}">${word}</text>` +
 		'</svg>' +
-		(rightWords === '' ? '' : rightText(rightWords, look.wordColor ?? '#e6e6e6', ground))
+		(rightWords === '' ? '' : rightText(rightWords, look.wordColor ?? '#e6e6e6', ground, plateWidth))
 	)
 }
 
@@ -499,6 +521,8 @@ export const register: Register = on => {
 			const kinds = tasks.filter(isSomethingToWaitOn).map(kindOfWait)
 			const kind = WAITING_ON.find((each) => kinds.includes(each)) ?? 'Background Task'
 			await update($, waitingOn, () => kind)
+			const named = nameOfWait(tasks.filter((task) => isSomethingToWaitOn(task) && kindOfWait(task) === kind))
+			await update($, waitingFor, () => named)
 			// A build, test or agent outranks the schedule; a watcher or other unnamed job does not.
 			if (kind === 'Background Task' && isWaitingOnSchedule) {
 				isWaitingOnBackground = false
@@ -602,6 +626,7 @@ export const register: Register = on => {
 		await read($, tick)
 		const runAt = current === 'scheduled' ? await read($, nextRunAt) : 0
 		const timeLeft = runAt === 0 ? '' : countdown(runAt - (await $.clock.now()))
+		const rightWords = current === 'waiting' ? await read($, waitingFor) : timeLeft
 		// States that only want to be seen can be pressed: pressing the strip says
 		// "seen", and it goes quiet.
 		const isPressable = current === 'ready' || current === 'review' || current === 'testing'
@@ -618,7 +643,7 @@ export const register: Register = on => {
 			const strip = (isAnimated: boolean) => (
 				<Box flexDirection="column" flexGrow={1}>
 					<Svg
-						source={hatchedStrip(look, pulseSeconds, shimmers, timeLeft)}
+						source={hatchedStrip(look, pulseSeconds, shimmers, rightWords)}
 						alt={look.label}
 						height={STRIP_HEIGHT}
 						isInteractive={isAnimated && (pulseSeconds > 0 || shimmers !== undefined) ? true : undefined}
@@ -644,7 +669,7 @@ export const register: Register = on => {
 		}
 		const word = (
 			<Text bold color="#202020" backgroundColor={look.color}>
-				{timeLeft === '' ? look.label : `${look.label}  ${timeLeft}`}
+				{rightWords === '' ? look.label : `${look.label}  ${rightWords}`}
 			</Text>
 		)
 		return (
