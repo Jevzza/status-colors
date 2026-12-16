@@ -189,3 +189,98 @@ test('a Windows scheduled task the session created is counted down to, over a wa
 	expect(String(strip?.props?.source)).toContain('>19:59</text>')
 	await ui.unmount()
 })
+
+const BASE = ($: any, on: any) => {
+	on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: 1000 }))
+	on('clock.every', () => ({ value: undefined }))
+	on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+	on('turn.complete', () => ({ text: '' }))
+	on('classic.Stop', () => ({}))
+}
+const altOf = async ($: any) => {
+	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	const strip = await ui.find({ type: 'Svg' })
+	await ui.unmount()
+	return strip?.props
+}
+
+test('a refused push leaves the strip Ready; one that went through turns it Inactive', async ($, on) => {
+	BASE($, on)
+	let pushText = ' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs'
+	on('tool.call', () => ({ result: {}, text: pushText }) as any)
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	await ($ as any).turn.start({ turnId: 't1' })
+	await $.tool.call({ tool: 'Bash', command: 'git push origin main 2>&1 | tail -3' })
+	await $.turn.complete({ answer: 'Pushed.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
+	expect((await altOf($))?.alt).toBe('Ready')
+	pushText = 'To github.com:a/b.git\n   1234567..89abcde  main -> main'
+	await ($ as any).turn.start({ turnId: 't2' })
+	await $.tool.call({ tool: 'Bash', command: 'git push origin main' })
+	await $.turn.complete({ answer: 'Pushed.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't2' })
+	expect((await altOf($))?.alt).toBe('Inactive')
+})
+
+test('Windows not answering keeps the session waiting on its scheduled task', async ($, on) => {
+	BASE($, on)
+	on('tool.call', () => ({ result: {} }) as any)
+	let answers = true
+	on('process.run', (() => {
+		if (!answers) throw new Error('timed out')
+		return { value: { exitCode: 0, stdout: 'Nightly|1970-01-01T00:20:00Z\r\n', stderr: '' } }
+	}) as any)
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	await ($ as any).turn.start({ turnId: 't1' })
+	await $.tool.call({ tool: 'Bash', command: 'schtasks //create //tn Nightly //sc daily //st 00:20 //tr "bash n.sh"' })
+	answers = false
+	await ($ as any).classic.Stop({ background_tasks: [], session_crons: [] })
+	await $.turn.complete({ answer: 'It runs tonight.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
+	expect((await altOf($))?.alt).toBe('Waiting on Schedule')
+	answers = true
+	await ($ as any).turn.start({ turnId: 't2' })
+	await ($ as any).classic.Stop({ background_tasks: [], session_crons: [] })
+	await $.turn.complete({ answer: 'Still on.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't2' })
+	const props = await altOf($)
+	expect(props?.alt).toBe('Waiting on Schedule')
+	expect(String(props?.source)).toContain('>19:59</text>')
+})
+
+test('a schedule with Sunday written as 7 is counted down to', async ($, on) => {
+	BASE($, on)
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	await ($ as any).turn.start({ turnId: 't1' })
+	await ($ as any).classic.Stop({ background_tasks: [], session_crons: [{ id: 'c1', schedule: '0 9 * * 5-7', recurring: true, prompt: 'x' }] })
+	await $.turn.complete({ answer: 'Set for Friday to Sunday.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
+	const props = await altOf($)
+	expect(props?.alt).toBe('Waiting on Schedule')
+	expect(String(props?.source)).toMatch(/>\d+:\d\d:\d\d<\/text>/)
+})
+
+test('a reply that got past something that blocked it is not Blocked', async ($, on) => {
+	BASE($, on)
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	await ($ as any).turn.start({ turnId: 't1' })
+	await $.turn.complete({ answer: 'The deploy was blocked by a stale lock, which I removed. It is live.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
+	expect((await altOf($))?.alt).toBe('Ready')
+	await ($ as any).turn.start({ turnId: 't2' })
+	await $.turn.complete({ answer: "I'm blocked on the sign-in.", reason: 'answer', durationMs: 1, isAborted: false, turnId: 't2' })
+	expect((await altOf($))?.alt).toBe('Blocked')
+})
+
+test('a background job is judged by its command before its description', async ($, on) => {
+	BASE($, on)
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	const cases = [
+		[{ type: 'shell', status: 'running', command: 'npm run dev', description: 'Start dev server to test login' }, 'Ready'],
+		[{ type: 'shell', status: 'running', command: 'tail -f server.log', description: 'Check server logs' }, 'Ready'],
+		[{ type: 'shell', status: 'running', command: 'cargo build', description: 'Check it compiles' }, 'Waiting on Build'],
+	] as const
+	let turn = 0
+	for (const [task, label] of cases) {
+		turn += 1
+		await ($ as any).turn.start({ turnId: `t${turn}` })
+		await ($ as any).classic.Stop({ background_tasks: [task], session_crons: [] })
+		await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: `t${turn}` })
+		expect((await altOf($))?.alt).toBe(label)
+	}
+})

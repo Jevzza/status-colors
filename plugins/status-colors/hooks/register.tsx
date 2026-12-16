@@ -59,6 +59,10 @@ const LOOK: Record<Status, Look> = {
 // Set when the turn pushed to a git remote; a finished push needs nothing read.
 let didPush = false
 const PUSH_COMMAND = /\bgit\s+push\b/
+// What git prints when a push is refused or fails, even when a pipe hides its exit code.
+const PUSH_FAILED = /\[(rejected|remote rejected)\]|\bfatal:|\berror: failed to push\b/i
+const pushWentThrough = (ran: { deny?: string; isError?: boolean; text?: string }) =>
+	ran.deny === undefined && ran.isError !== true && !PUSH_FAILED.test(ran.text ?? '')
 
 // Set when the turn ends with a build, check or agent still running.
 let isWaitingOnBackground = false
@@ -91,7 +95,9 @@ const nextCronRun = (schedule: string, afterMs: number): number | undefined => {
 	const hours = cronField(hourField ?? '', 0, 23)
 	const days = cronField(dayField ?? '', 1, 31)
 	const months = cronField(monthField ?? '', 1, 12)
-	const weekdays = cronField(weekdayField.replace(/\b7\b/g, '0'), 0, 6)
+	// Cron allows 7 for Sunday as well as 0, also inside a range ("5-7").
+	const weekdaysWithSeven = cronField(weekdayField, 0, 7)
+	const weekdays = weekdaysWithSeven && new Set([...weekdaysWithSeven].map((day) => day % 7))
 	if (!minutes || !hours || !days || !months || !weekdays) return undefined
 	// Cron's own rule: with both day of month and day of week limited, either may match.
 	const dayIsAny = dayField === '*'
@@ -142,8 +148,9 @@ const createdWindowsTasks = (command: string): string[] => {
 }
 
 // When each named Windows scheduled task next runs, from Windows itself. A task
-// that is gone, or has no run to come, is left out.
-const windowsNextRuns = async ($: EngineInterface, names: readonly string[]): Promise<Map<string, number>> => {
+// that is gone, or has no run to come, is left out. Undefined when Windows could
+// not be asked, which says nothing about the tasks.
+const windowsNextRuns = async ($: EngineInterface, names: readonly string[]): Promise<Map<string, number> | undefined> => {
 	const runs = new Map<string, number>()
 	if (names.length === 0) return runs
 	const quoted = names.map((name) => `'${name.replace(/'/g, "''")}'`).join(',')
@@ -159,18 +166,21 @@ const windowsNextRuns = async ($: EngineInterface, names: readonly string[]): Pr
 			if (!Number.isNaN(at)) runs.set(line.slice(0, bar), at)
 		}
 	} catch {
-		// Not Windows, or PowerShell would not answer: no Windows tasks to wait on.
+		// Not Windows, or PowerShell would not answer in time.
+		return undefined
 	}
 	return runs
 }
 
 // The soonest run to come of this session's Windows scheduled tasks; forgets
-// the ones with none.
+// the ones with none. 0 when Windows could not be asked: the tasks are kept and
+// still waited on, with no time to count down to.
 const nextWindowsRun = async ($: EngineInterface): Promise<number | undefined> => {
 	const names = await read($, windowsTasks)
 	if (names.length === 0) return undefined
 	const now = await $.clock.now()
 	const runs = await windowsNextRuns($, names)
+	if (runs === undefined) return 0
 	await update($, windowsTasks, () => names.filter((name) => runs.has(name)))
 	const future = [...runs.values()].filter((at) => at > now)
 	return future.length > 0 ? Math.min(...future) : undefined
@@ -206,7 +216,7 @@ const ASKS_FOR_TESTING =
 // A reply saying the work cannot go on without you. A refused tool call alone
 // is not enough: a session that found another way and finished is not stuck.
 const SAYS_BLOCKED =
-	/\b(blocked (on|by)|(can't|cannot|can not) (continue|go on|proceed) (until|without)|needs? (you|your) to (sign in|log in|approve|allow|run|authori[sz]e)|was (denied|blocked) by the permission)/i
+	/\b((I'm|I am|I'm still|I am still|still|currently) blocked (on|by)|blocked until|(can't|cannot|can not) (continue|go on|proceed) (until|without)|needs? (you|your) to (sign in|log in|approve|allow|run|authori[sz]e)|was (denied|blocked) by the permission)/i
 
 // Set when the turn died on the account's usage limit.
 let hitUsageLimit = false
@@ -257,10 +267,21 @@ const isRunning = (task: BackgroundTask) => task.status === 'running' || task.st
 const TEST_COMMAND = /\b(pytest|jest|vitest|test\w*)\b/i
 const COMPILE_COMMAND = /\b(cargo|cmake|msbuild|ninja|make|gradle|dotnet|tsc|build\w*|check\w*)\b/i
 
+// A shell is judged by its command first; its description only when the command
+// says nothing. A server or watcher left running is never waited on, whatever
+// its description says ("Start dev server to test login").
+const LEFT_RUNNING = /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|watch)\b|\bhttp\.server\b|\b(serve|server|watch)\b|--watch\b|\btail\s+-[fF]\b/i
+const wordsOf = (task: BackgroundTask) => {
+	const command = withoutFolders(task.command ?? '')
+	if (BUILD_COMMAND.test(command)) return command
+	if (LEFT_RUNNING.test(command)) return ''
+	return task.description
+}
+
 const kindOfWait = (task: BackgroundTask): WaitingOn => {
 	if (task.type === 'subagent' || task.type === 'workflow') return 'Agent'
 	if (task.type !== 'shell') return 'Background Task'
-	const words = `${withoutFolders(task.command ?? '')} ${task.description}`
+	const words = wordsOf(task)
 	if (TEST_COMMAND.test(words)) return 'Tests'
 	if (COMPILE_COMMAND.test(words)) return 'Build'
 	return 'Background Task'
@@ -284,7 +305,7 @@ const isSomethingToWaitOn = (task: BackgroundTask) => {
 	if (!isRunning(task)) return false
 	// A monitor is Claude watching for something to finish: always waiting.
 	if (task.type === 'subagent' || task.type === 'workflow' || task.type === 'monitor') return true
-	if (task.type === 'shell') return BUILD_COMMAND.test(`${withoutFolders(task.command ?? '')} ${task.description}`)
+	if (task.type === 'shell') return BUILD_COMMAND.test(wordsOf(task))
 	return false
 }
 
@@ -455,7 +476,9 @@ export const register: Register = on => {
 				if (current === 'ready' && (await $.clock.now()) - changedAtMs >= READY_EXPIRES_MS) await set($, 'inactive')
 				// Once a Windows scheduled task has run, count down to its next run, or
 				// stop waiting on it when there is none.
-				if (current === 'scheduled' && (await read($, nextRunAt)) <= (await $.clock.now())) {
+				// 0 is a run whose time could not be read, not one that is due.
+				const due = await read($, nextRunAt)
+				if (current === 'scheduled' && due !== 0 && due <= (await $.clock.now())) {
 					const run = await nextWindowsRun($)
 					if (run !== undefined) await update($, nextRunAt, () => run)
 					else if ((await read($, windowsTasks)).length === 0) await set($, hidBackgroundTask ? 'waiting' : 'inactive')
@@ -513,7 +536,7 @@ export const register: Register = on => {
 		const now = await $.clock.now()
 		const runs = crons.map((cron) => nextCronRun(cron.schedule, now)).filter((run): run is number => run !== undefined)
 		const windowsRun = await nextWindowsRun($)
-		if (windowsRun !== undefined) runs.push(windowsRun)
+		if (windowsRun !== undefined && windowsRun !== 0) runs.push(windowsRun)
 		isWaitingOnSchedule = crons.length > 0 || windowsRun !== undefined
 		isLeftForReview = tasks.some(isLeftOpen)
 		hidBackgroundTask = false
@@ -554,12 +577,10 @@ export const register: Register = on => {
 
 	on('tool.call', async ($, e, next) => {
 		if (e.tool === 'AskUserQuestion') await set($, 'question')
-		if (e.tool === 'Bash' || e.tool === 'PowerShell') {
-			if (PUSH_COMMAND.test(String(e.command ?? ''))) didPush = true
-		}
-		if (e.tool === 'Skill' && e.skill === 'push') didPush = true
 		const ran = await next(e)
 		if (e.tool === 'Bash' || e.tool === 'PowerShell') {
+			// Only a push that went through: a refused one is what you need to see.
+			if (PUSH_COMMAND.test(String(e.command ?? '')) && pushWentThrough(ran)) didPush = true
 			const created = createdWindowsTasks(String(e.command ?? ''))
 			if (created.length > 0) {
 				await update($, windowsTasks, (names) => [...names.filter((name) => !created.includes(name)), ...created])
