@@ -284,3 +284,35 @@ test('a background job is judged by its command before its description', async (
 		expect((await altOf($))?.alt).toBe(label)
 	}
 })
+
+test('whole words only: a build, test, check, training or render counts, its look-alikes and git do not', async ($, on) => {
+	BASE($, on)
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	const shell = (command: string, description = 'Run it') => ({ type: 'shell', status: 'running', command, description })
+	const cases = [
+		[shell('py build_shell.py --mode dev'), 'Waiting on Build'],
+		[shell('npm run build'), 'Waiting on Build'],
+		[shell('cargo check -p a'), 'Waiting on Build'],
+		[shell('py build.py --check'), 'Waiting on Build'],
+		[shell('pytest -q'), 'Waiting on Tests'],
+		[shell('python strip_test.py'), 'Waiting on Tests'],
+		[shell('python train_net.py'), 'Waiting on Background Task'],
+		[shell('blender -b scene.blend --render-anim'), 'Waiting on Background Task'],
+		[shell('git checkout main'), 'Ready'],
+		[shell('cd repo && git pull', 'Check out the latest'), 'Ready'],
+		[shell('sha256sum big.zip', 'checksum the download'), 'Ready'],
+		[shell('python solve.py', 'Solve the constraint system'), 'Ready'],
+		[shell('python make_page.py', 'Write the testimonials page'), 'Ready'],
+		[shell('python page.py', 'Make the release page'), 'Ready'],
+		[shell('cd app && make -j8'), 'Waiting on Build'],
+		[shell('npx tsc --noEmit'), 'Waiting on Build'],
+	] as const
+	let turn = 0
+	for (const [task, label] of cases) {
+		turn += 1
+		await ($ as any).turn.start({ turnId: `t${turn}` })
+		await ($ as any).classic.Stop({ background_tasks: [task], session_crons: [] })
+		await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: `t${turn}` })
+		expect(`${task.command} -> ${(await altOf($))?.alt}`).toBe(`${task.command} -> ${label}`)
+	}
+})

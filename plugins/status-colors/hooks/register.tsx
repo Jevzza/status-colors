@@ -247,10 +247,23 @@ const isWaitingOnSession = (nowMs: number) => {
 // A background shell counts only when it is a build, compile check or test; a
 // launched app, a dev server or a log tail left running is not something Claude
 // is waiting on.
-// A word that starts with build, test or check counts too (build_app.py,
-// `npm run build`, tests); `npm run dev` is a server and does not.
-const BUILD_COMMAND =
-	/\b(cargo|cmake|msbuild|ninja|make|gradle|dotnet|tsc|pytest|jest|vitest|build\w*|test\w*|check\w*|\w*train\w*|render\w*)\b/i
+// Words are matched whole, and a script's name is split at "_", "." and "-", so
+// build_app.py and `npm run build` count while checkout, testimonial and
+// constraint do not; `npm run dev` is a server and does not either.
+const TEST_WORDS = ['test', 'tests', 'testing', 'pytest', 'jest', 'vitest']
+const COMPILE_WORDS = ['build', 'builds', 'building', 'check', 'checks']
+// Build programs count only as a program run, written on their own in lower case:
+// not inside a file's name (make_page.py) nor as a word in a description ("Make the page").
+const BUILD_PROGRAM = /(^|[\s;&|(])(cargo|cmake|msbuild|ninja|make|gradle|dotnet|tsc)(?=\s|$)/
+const LONG_JOB_WORDS = ['train', 'trains', 'training', 'retrain', 'retraining', 'render', 'renders', 'rendering']
+const wordsIn = (text: string) => new Set(text.toLowerCase().split(/[^a-z0-9]+/))
+const hasAny = (text: string, words: readonly string[]) => {
+	const found = wordsIn(text)
+	return words.some((word) => found.has(word))
+}
+const BUILD_COMMAND = {
+	test: (text: string) => hasAny(text, [...TEST_WORDS, ...COMPILE_WORDS, ...LONG_JOB_WORDS]) || BUILD_PROGRAM.test(text),
+}
 // A program launched to look at: a Windows .exe, a macOS app opened with
 // `open`, or a Linux AppImage.
 const LAUNCHED_PROGRAM = /\.exe\b|\bopen\s+(-a\s+)?\S+\.app\b|\.AppImage\b/i
@@ -264,14 +277,17 @@ const withoutFolders = (command: string) => command.replace(/[^\s"']*[\\/]/g, ''
 const isRunning = (task: BackgroundTask) => task.status === 'running' || task.status === 'pending'
 
 // A command running tests, even when a build script runs them (build.py --test).
-const TEST_COMMAND = /\b(pytest|jest|vitest|test\w*)\b/i
-const COMPILE_COMMAND = /\b(cargo|cmake|msbuild|ninja|make|gradle|dotnet|tsc|build\w*|check\w*)\b/i
+const TEST_COMMAND = { test: (text: string) => hasAny(text, TEST_WORDS) }
+const COMPILE_COMMAND = { test: (text: string) => hasAny(text, COMPILE_WORDS) || BUILD_PROGRAM.test(text) }
 
 // A shell is judged by its command first; its description only when the command
 // says nothing. A server or watcher left running is never waited on, whatever
 // its description says ("Start dev server to test login").
 const LEFT_RUNNING = /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|watch)\b|\bhttp\.server\b|\b(serve|server|watch)\b|--watch\b|\btail\s+-[fF]\b/i
+// A git command (checkout, pull, clone) is never a build or a test, even after a cd.
+const GIT_COMMAND = /^\s*(cd\s+[^&;]*(&&|;)\s*)*git\s/i
 const wordsOf = (task: BackgroundTask) => {
+	if (GIT_COMMAND.test(task.command ?? '')) return ''
 	const command = withoutFolders(task.command ?? '')
 	if (BUILD_COMMAND.test(command)) return command
 	if (LEFT_RUNNING.test(command)) return ''
