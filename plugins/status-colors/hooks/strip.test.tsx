@@ -85,7 +85,7 @@ test('the purple strip names what it is waiting on', async ($, on) => {
 	}
 })
 
-test('the purple strip names the job at its right, and how many more', async ($, on) => {
+test('the purple strip names the job on a second line under the word, and how many more', async ($, on) => {
 	on('session.start', (_, e) => ({ cwd: e.cwd }))
 	on('clock.now', () => ({ value: 1000 }))
 	on('clock.every', () => ({ value: undefined }))
@@ -100,7 +100,29 @@ test('the purple strip names the job at its right, and how many more', async ($,
 	await ($ as any).classic.Stop({ background_tasks: tasks, session_crons: [] })
 	await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
 	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
-	expect(String((await ui.find({ type: 'Svg' }))?.props?.source)).toContain('>Watch the &lt;render&gt;… +1</text>')
+	const strip = await ui.find({ type: 'Svg' })
+	const source = String(strip?.props?.source)
+	expect(strip?.props?.height).toBe(44)
+	expect(source).toContain('>WAITING ON BACKGROUND TASK</text>')
+	expect(source).toContain('>Watch the &lt;render&gt; log +1</text>')
+	expect(source.indexOf('WAITING ON BACKGROUND TASK')).toBeLessThan(source.indexOf('Watch the'))
+	await ui.unmount()
+})
+
+test('a long job description shows what is being run under the word instead', async ($, on) => {
+	on('session.start', (_, e) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: 1000 }))
+	on('clock.every', () => ({ value: undefined }))
+	on('turn.complete', () => ({ text: '' }))
+	on('classic.Stop', () => ({}))
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	const tasks = [{ type: 'shell', status: 'running', command: 'python strip_test.py', description: 'Run the picture and render checks for every strip' }]
+	await ($ as any).classic.Stop({ background_tasks: tasks, session_crons: [] })
+	await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
+	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	const source = String((await ui.find({ type: 'Svg' }))?.props?.source)
+	expect(source).toContain('>WAITING ON TESTS</text>')
+	expect(source).toContain('>strip_test.py</text>')
 	await ui.unmount()
 })
 
@@ -315,4 +337,12 @@ test('whole words only: a build, test, check, training or render counts, its loo
 		await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: `t${turn}` })
 		expect(`${task.command} -> ${(await altOf($))?.alt}`).toBe(`${task.command} -> ${label}`)
 	}
+})
+
+test('every session is asked for short background job labels, in one short line', async ($, on) => {
+	on('prompt.compose', () => ({ sections: [] }))
+	const { sections } = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: [], tools: [], outputStyle: null, traits: [] })
+	const asked = sections.find((section) => section.id === 'status-colors:short-labels')
+	expect(asked?.text).toContain('16 letters or fewer')
+	expect(asked?.text.length ?? 0).toBeLessThan(120)
 })

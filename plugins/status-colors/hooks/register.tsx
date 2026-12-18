@@ -303,17 +303,31 @@ const kindOfWait = (task: BackgroundTask): WaitingOn => {
 	return 'Background Task'
 }
 
-// The job named at the right of the purple strip: its description, or its command
-// when it has none; cut to fit, with how many more are running.
-// Short enough to stay clear of the centre word on a strip about 600px wide.
-const NAME_LENGTH = 20
+// The job named under the word on the purple strip: its description when that is
+// a short label, otherwise what is being run (owner, 2026-12-18: a sentence cut to
+// fit read as nonsense). The shortest word, Waiting on Build, leaves room for 17.
+const NAME_LENGTH = 16
+const SCRIPT_NAME = /[\w.-]+\.(py|ps1|sh|js|mjs|ts|bat|cmd|exe)\b/i
+const INTERPRETER = /^(py|python[\d.]*|node|bun|npx|pwsh|powershell|bash|sh|cmd|uv|-[\w.-]+)$/i
+const whatIsRun = (command: string) => {
+	const words = withoutFolders(command).replace(/["']/g, '').trim()
+	return words.match(SCRIPT_NAME)?.[0] ?? words.split(/\s+/).find((word) => !INTERPRETER.test(word)) ?? words
+}
 const nameOfWait = (tasks: BackgroundTask[]) => {
 	const first = tasks[0]
 	if (first === undefined) return ''
-	const words = (first.description.trim() || withoutFolders(first.command ?? '').trim()).replace(/\s+/g, ' ')
-	const name = words.length > NAME_LENGTH ? `${words.slice(0, NAME_LENGTH - 1).trimEnd()}…` : words
+	const label = first.description.trim().replace(/\s+/g, ' ')
+	const command = first.command ?? ''
+	const name = label !== '' && (label.length <= NAME_LENGTH || command.trim() === '') ? label : whatIsRun(command)
 	return tasks.length > 1 ? `${name} +${tasks.length - 1}` : name
 }
+
+// Owner, 2026-12-18: kept to one short line, since every session pays for it.
+const SHORT_LABELS = {
+	id: 'status-colors:short-labels',
+	text: 'Background command descriptions: a label of 16 letters or fewer, e.g. "Trim tests", "Max build".',
+	scope: 'session',
+} as const
 
 // Text set inside the strip's SVG picture.
 const escapeXml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
@@ -386,11 +400,11 @@ const darken = (hex: string, amount: number) => {
 }
 
 // One stripe of the hatch; `side` -1 is left of centre ("/"), 1 right ("\").
-const stripe = (side: number, index: number, color: string, pulseSeconds: number, shimmers: Shimmer | undefined) => {
+const stripe = (side: number, index: number, color: string, pulseSeconds: number, shimmers: Shimmer | undefined, height = STRIP_HEIGHT) => {
 	const near = index * HATCH_PITCH
 	const far = near + STRIPE_WIDTH
 	const x = (at: number) => side * at
-	const points = `${x(near)},0 ${x(far)},0 ${x(far + STRIP_HEIGHT)},${STRIP_HEIGHT} ${x(near + STRIP_HEIGHT)},${STRIP_HEIGHT}`
+	const points = `${x(near)},0 ${x(far)},0 ${x(far + height)},${height} ${x(near + height)},${height}`
 	// The outermost stripe of each wave lights first, the one by the word last.
 	const delayMs = (PULSE_WAVE_LENGTH - 1 - (index % PULSE_WAVE_LENGTH)) * 90
 	const pulse =
@@ -471,10 +485,60 @@ for (let width = 101; width < 2000; width += 2) {
 }
 oddWidthNudge += '</style>'
 
-const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, rightWords = '') =>
-	`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${STRIP_HEIGHT}">` +
+// Owner, 2026-12-18 (a trial): with the job waited on named, the strip is twice
+// as tall, the word on top and the job under it on the same plate, a short bar
+// the width of the word in the status colour between them, so the job no longer
+// runs along the strip.
+const TWO_LINE_HEIGHT = STRIP_HEIGHT * 2
+// Owner, 2026-12-18: the job is said tersely, never wider than the word above it;
+// it is cut at a whole word, keeping the "+2" of how many more.
+const tersely = (text: string, letters: number) => {
+	if (text.length <= letters) return text
+	const more = text.match(/ \+\d+$/)?.[0] ?? ''
+	const words = text.slice(0, text.length - more.length).replace(/…$/, '')
+	const room = letters - more.length
+	const cut = words.slice(0, room - 1)
+	const atWord = cut.lastIndexOf(' ')
+	return `${(atWord > room / 3 ? cut.slice(0, atWord) : cut).trimEnd()}…${more}`
+}
+
+const twoLineStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, job: string) => {
+	const height = TWO_LINE_HEIGHT
+	const word = look.label.toUpperCase()
+	const textWidth = plateWidthOf(word) - 28
+	const below = tersely(job, Math.floor(textWidth / RIGHT_LETTER_WIDTH))
+	const plateWidth = plateWidthOf(word)
+	const ground = darken(look.color, 0.85)
+	const wordColor = look.wordColor ?? '#e6e6e6'
+	let left = ''
+	let right = ''
+	for (let index = 0; index < STRIPES_PER_SIDE; index++) {
+		left += stripe(-1, index, look.color, pulseSeconds, shimmers, height)
+		right += stripe(1, index, look.color, pulseSeconds, shimmers, height)
+	}
+	const barWidth = textWidth
+	return (
+		`<rect width="100%" height="${height}" fill="${ground}"/>` +
+		`<svg x="50%" y="0" overflow="visible">` +
+		`<defs><clipPath id="left"><rect x="-2000" width="2000" height="${height}"/></clipPath>` +
+		`<clipPath id="right"><rect width="2000" height="${height}"/></clipPath></defs>` +
+		`<g clip-path="url(#left)">${left}</g><g clip-path="url(#right)">${right}</g></svg>` +
+		`<rect width="100%" height="${height}" fill="none" stroke="${look.color}" stroke-width="3"/>` +
+		`<svg x="50%" y="0" overflow="visible">` +
+		`<rect x="${-plateWidth / 2}" y="3" width="${plateWidth}" height="${height - 6}" fill="${ground}"/>` +
+		`<text class="word" x="0" y="17" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${wordColor}">${word}</text>` +
+		`<rect x="${-barWidth / 2}" y="${height / 2}" width="${barWidth}" height="1" fill="${look.color}"/>` +
+		`<text class="word" x="0" y="35" text-anchor="middle" font-family="Consolas, monospace" font-size="11" font-weight="700" letter-spacing="1.4" fill="${wordColor}" fill-opacity="0.75">${escapeXml(below)}</text>` +
+		'</svg>'
+	)
+}
+
+const stripHeightFor = (below: string) => (below === '' ? STRIP_HEIGHT : TWO_LINE_HEIGHT)
+
+const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, rightWords = '', below = '') =>
+	`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${stripHeightFor(below)}">` +
 	oddWidthNudge +
-	flatStrip(look, pulseSeconds, shimmers, '100%', '50%', rightWords) +
+	(below === '' ? flatStrip(look, pulseSeconds, shimmers, '100%', '50%', rightWords) : twoLineStrip(look, pulseSeconds, shimmers, below)) +
 	'</svg>'
 
 async function set($: EngineInterface, next: Status) {
@@ -649,6 +713,11 @@ export const register: Register = on => {
 		return next(e)
 	})
 
+	on('prompt.compose', async ($, e, next) => {
+		const composed = await next(e)
+		return { ...composed, sections: [...composed.sections, SHORT_LABELS] }
+	})
+
 	// Your own /compact closes the chat's work: nothing left to read.
 	on('session.compact', { trigger: 'manual' }, async ($, e, next) => {
 		const compacted = await next(e)
@@ -668,7 +737,10 @@ export const register: Register = on => {
 		await read($, tick)
 		const runAt = current === 'scheduled' ? await read($, nextRunAt) : 0
 		const timeLeft = runAt === 0 ? '' : countdown(runAt - (await $.clock.now()))
-		const rightWords = current === 'waiting' ? await read($, waitingFor) : timeLeft
+		// Owner, 2026-12-18: the job's own description at the right-hand end took too
+		// much room and looked bad; it goes on a second line under the word instead.
+		const rightWords = timeLeft
+		const below = current === 'waiting' ? await read($, waitingFor) : ''
 		// States that only want to be seen can be pressed: pressing the strip says
 		// "seen", and it goes quiet.
 		const isPressable = current === 'ready' || current === 'review' || current === 'testing'
@@ -685,9 +757,9 @@ export const register: Register = on => {
 			const strip = (isAnimated: boolean) => (
 				<Box flexDirection="column" flexGrow={1}>
 					<Svg
-						source={hatchedStrip(look, pulseSeconds, shimmers, rightWords)}
+						source={hatchedStrip(look, pulseSeconds, shimmers, rightWords, below)}
 						alt={look.label}
-						height={STRIP_HEIGHT}
+						height={stripHeightFor(below)}
 						isInteractive={isAnimated && (pulseSeconds > 0 || shimmers !== undefined) ? true : undefined}
 					/>
 				</Box>
