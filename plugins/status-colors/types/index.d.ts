@@ -25,6 +25,8 @@ declare module 'claude-code' {
 			tick: Shaped<number>
 			// Windows scheduled tasks this session created, by name.
 			windowsTasks: Shaped<readonly string[]>
+			// When Claude last finished a message without the colour changing, in ms since 1970.
+			rippleAt: Shaped<number>
 		}
 	}
 }

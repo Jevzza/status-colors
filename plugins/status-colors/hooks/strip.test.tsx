@@ -85,6 +85,21 @@ test('the purple strip names what it is waiting on', async ($, on) => {
 	}
 })
 
+test('a page kept up to date for a published artifact is not waited on', async ($, on) => {
+	on('session.start', (_, e) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: 1000 }))
+	on('clock.every', () => ({ value: undefined }))
+	on('turn.complete', () => ({ text: '' }))
+	on('classic.Stop', () => ({}))
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	const watcher = { type: 'monitor', status: 'running', description: 'live updates for artifact https://claude.ai/artifact/Md3EPwgKyct5Pkr3SoMsvb (re-armed on session resume)' }
+	await ($ as any).classic.Stop({ background_tasks: [watcher, watcher], session_crons: [] })
+	await $.turn.complete({ answer: 'Done.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't1' })
+	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	expect((await ui.find({ type: 'Svg' }))?.props?.alt).toBe('Ready')
+	await ui.unmount()
+})
+
 test('the purple strip names the job on a second line under the word, and how many more', async ($, on) => {
 	on('session.start', (_, e) => ({ cwd: e.cwd }))
 	on('clock.now', () => ({ value: 1000 }))
@@ -93,7 +108,7 @@ test('the purple strip names the job on a second line under the word, and how ma
 	on('classic.Stop', () => ({}))
 	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 	const tasks = [
-		{ type: 'monitor', status: 'running', description: 'Watch the <render> log' },
+		{ type: 'monitor', status: 'running', description: 'Watch <render>' },
 		{ type: 'shell', status: 'running', command: 'python train.py', description: 'Train pass 18' },
 		{ type: 'shell', status: 'running', command: 'python -m server 8768', description: 'Review server' },
 	]
@@ -104,12 +119,12 @@ test('the purple strip names the job on a second line under the word, and how ma
 	const source = String(strip?.props?.source)
 	expect(strip?.props?.height).toBe(44)
 	expect(source).toContain('>WAITING ON BACKGROUND TASK</text>')
-	expect(source).toContain('>Watch the &lt;render&gt; log +1</text>')
-	expect(source.indexOf('WAITING ON BACKGROUND TASK')).toBeLessThan(source.indexOf('Watch the'))
+	expect(source).toContain('>Watch &lt;render&gt; +1</text>')
+	expect(source.indexOf('WAITING ON BACKGROUND TASK')).toBeLessThan(source.indexOf('Watch &lt;'))
 	await ui.unmount()
 })
 
-test('a long job description shows what is being run under the word instead', async ($, on) => {
+test('a long job description or a program name never shows: the strip keeps one line', async ($, on) => {
 	on('session.start', (_, e) => ({ cwd: e.cwd }))
 	on('clock.now', () => ({ value: 1000 }))
 	on('clock.every', () => ({ value: undefined }))
@@ -122,7 +137,8 @@ test('a long job description shows what is being run under the word instead', as
 	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
 	const source = String((await ui.find({ type: 'Svg' }))?.props?.source)
 	expect(source).toContain('>WAITING ON TESTS</text>')
-	expect(source).toContain('>strip_test.py</text>')
+	expect(source).not.toContain('strip_test.py')
+	expect(source).not.toContain('Run the picture')
 	await ui.unmount()
 })
 
@@ -345,4 +361,111 @@ test('every session is asked for short background job labels, in one short line'
 	const asked = sections.find((section) => section.id === 'status-colors:short-labels')
 	expect(asked?.text).toContain('16 letters or fewer')
 	expect(asked?.text.length ?? 0).toBeLessThan(120)
+})
+
+test('each message Claude finishes shutters the strip once, each stripe at its own moment, over its glow, without changing colour', async ($, on) => {
+	let now = 1000
+	on('session.start', (_, e) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: now }))
+	on('clock.every', () => ({ value: undefined }))
+	on('turn.start', (_, e) => ({ turnId: e.turnId }))
+	on('turn.step', async function* (_, e) {
+		return { turnId: e.turnId, index: e.index, answer: 'Done.', toolUses: [] } as any
+	})
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	await ($ as any).turn.start({ turnId: 't1' })
+	now = 5000
+	const stream = ($ as any).turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 })
+	for await (const _ of stream) {
+	}
+	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	const svg = await ui.find({ type: 'Svg' })
+	const source = String(svg?.props?.source)
+	expect(svg?.props?.alt).toBe('Working')
+	expect(source.length).toBeLessThan(131072)
+	expect(source).not.toContain('attributeName="fill" ')
+	const shutters = source.match(/fill-opacity="0"><animate attributeName="fill-opacity" [^>]*\/>/g) ?? []
+	expect(shutters.length).toBeGreaterThan(10)
+	expect(shutters.every((one) => one.includes('dur="1.6s" begin="') && !one.includes('discrete'))).toBe(true)
+	expect(new Set(shutters.map((one) => one.match(/begin="([^"]*)"/)?.[1])).size).toBeGreaterThan(10)
+	// Each change starts as a near-instant switch and ends as a fade over a long step.
+	const times = (shutters[0]?.match(/keyTimes="([^"]*)"/)?.[1] ?? '').split(';').map(Number)
+	expect(times[0]).toBe(0)
+	expect(times[times.length - 1]).toBe(1)
+	expect((times[1] ?? 1) - (times[0] ?? 0)).toBeLessThan(0.01)
+	expect((times[times.length - 1] ?? 0) - (times[times.length - 2] ?? 0)).toBeGreaterThan(0.2)
+	const levels = shutters.flatMap((one) => (one.match(/values="([^"]*)"/)?.[1] ?? '').split(';').map(Number))
+	expect(levels.every((level) => level >= 0 && level <= 1)).toBe(true)
+	expect(Math.max(...levels)).toBeGreaterThan(0.5)
+	// A stripe already glowing brighter than the shutter keeps its glow there.
+	expect(new Set(shutters.map((one) => one.match(/values="([^"]*)"/)?.[1])).size).toBeGreaterThan(1)
+	await ui.unmount()
+	now = 60000
+	const later = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	expect(String((await later.find({ type: 'Svg' }))?.props?.source)).not.toContain('dur="1.6s"')
+	await later.unmount()
+})
+
+test('a change of state flickers each stripe from the old colour into the new one, each at its own moment', async ($, on) => {
+	let now = 1000
+	on('session.start', (_, e) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: now }))
+	on('clock.every', () => ({ value: undefined }))
+	on('turn.start', (_, e) => ({ turnId: e.turnId }))
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	const before = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	const oldSource = String((await before.find({ type: 'Svg' }))?.props?.source)
+	expect(oldSource).not.toContain('attributeName="fill" ')
+	const oldColour = oldSource.match(/stroke="(#[0-9a-fA-F]{6})"/)?.[1]
+	await before.unmount()
+	now = 2000
+	await ($ as any).turn.start({ turnId: 't1' })
+	now = 2050
+	const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	const svg = await ui.find({ type: 'Svg' })
+	const source = String(svg?.props?.source)
+	expect(svg?.props?.alt).toBe('Working')
+	expect(svg?.props?.isInteractive).toBe(true)
+	expect(source.length).toBeLessThan(131072)
+	const newColour = source.match(/stroke="(#[0-9a-fA-F]{6})"/)?.[1]
+	expect(newColour).not.toBe(oldColour)
+	const flickers = source.match(/<animate attributeName="fill" [^>]*\/>/g) ?? []
+	expect(flickers.length).toBeGreaterThan(20)
+	expect(source).toContain(`<g fill="${oldColour}"><animate attributeName="fill" values="${oldColour};${newColour};${newColour};${oldColour};`)
+	expect(flickers.every((one) => one.includes(`;${newColour}" keyTimes=`) && !one.includes('discrete') && one.includes('dur="1s"') && one.includes('fill="freeze"'))).toBe(true)
+	expect(new Set(flickers.map((one) => one.match(/begin="([^"]*)"/)?.[1])).size).toBeGreaterThan(20)
+	await ui.unmount()
+	now = 9000
+	const later = await $.ui.mount({ ...ROW, surface: 'desktop' })
+	expect(String((await later.find({ type: 'Svg' }))?.props?.source)).not.toContain('attributeName="fill" ')
+	await later.unmount()
+})
+
+test('a new picture carries on the glow already playing instead of starting it again', async ($, on) => {
+	let now = 1000
+	on('session.start', (_, e) => ({ cwd: e.cwd }))
+	on('clock.now', () => ({ value: now }))
+	on('clock.every', () => ({ value: undefined }))
+	on('turn.start', (_, e) => ({ turnId: e.turnId }))
+	await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+	await ($ as any).turn.start({ turnId: 't1' })
+	const glowBegins = async () => {
+		const ui = await $.ui.mount({ ...ROW, surface: 'desktop' })
+		const source = String((await ui.find({ type: 'Svg' }))?.props?.source)
+		await ui.unmount()
+		return [...source.matchAll(/keyTimes="0;0\.25;0\.5;1" dur="([\d.]+)s" begin="(-?[\d.]+)s"/g)].map((found) => ({ every: Number(found[1]), begin: Number(found[2]) }))
+	}
+	now = 10000
+	const first = await glowBegins()
+	now = 12500
+	const second = await glowBegins()
+	expect(first.length).toBeGreaterThan(20)
+	expect(second.length).toBe(first.length)
+	first.forEach((one, at) => {
+		const other = second[at]!
+		expect(one.begin).toBeLessThanOrEqual(0)
+		// Drawn 2.5 s later, each glow starts 2.5 s further through, the same moment of its repeat.
+		const drift = (((one.begin - 2.5 - other.begin) % one.every) + one.every) % one.every
+		expect(Math.min(drift, one.every - drift)).toBeLessThan(0.02)
+	})
 })

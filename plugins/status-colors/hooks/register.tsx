@@ -21,6 +21,7 @@ const waitingFor = atom({ plugin: 'status-colors', key: 'waitingFor' } as const,
 // and a counter bumped each second so the countdown redraws.
 const nextRunAt = atom({ plugin: 'status-colors', key: 'nextRunAt' } as const, 0, { shape: 'next-run-at-1' })
 const tick = atom({ plugin: 'status-colors', key: 'tick' } as const, 0, { shape: 'tick-1' })
+const rippleAt = atom({ plugin: 'status-colors', key: 'rippleAt' } as const, 0, { shape: 'ripple-at-1' })
 // Windows scheduled tasks this session created (schtasks /create,
 // Register-ScheduledTask); Windows is asked when each next runs.
 const windowsTasks = atom({ plugin: 'status-colors', key: 'windowsTasks' } as const, [] as readonly string[], {
@@ -304,36 +305,36 @@ const kindOfWait = (task: BackgroundTask): WaitingOn => {
 }
 
 // The job named under the word on the purple strip: its description when that is
-// a short label, otherwise what is being run (owner, 2026-12-18: a sentence cut to
-// fit read as nonsense). The shortest word, Waiting on Build, leaves room for 17.
+// a short label, otherwise nothing (owner, 2026-12-18: a sentence cut to fit read
+// as nonsense, and a script's name like build_shell.py means nothing to him).
+// The shortest word, Waiting on Build, leaves room for 17.
 const NAME_LENGTH = 16
-const SCRIPT_NAME = /[\w.-]+\.(py|ps1|sh|js|mjs|ts|bat|cmd|exe)\b/i
-const INTERPRETER = /^(py|python[\d.]*|node|bun|npx|pwsh|powershell|bash|sh|cmd|uv|-[\w.-]+)$/i
-const whatIsRun = (command: string) => {
-	const words = withoutFolders(command).replace(/["']/g, '').trim()
-	return words.match(SCRIPT_NAME)?.[0] ?? words.split(/\s+/).find((word) => !INTERPRETER.test(word)) ?? words
-}
 const nameOfWait = (tasks: BackgroundTask[]) => {
 	const first = tasks[0]
 	if (first === undefined) return ''
 	const label = first.description.trim().replace(/\s+/g, ' ')
-	const command = first.command ?? ''
-	const name = label !== '' && (label.length <= NAME_LENGTH || command.trim() === '') ? label : whatIsRun(command)
-	return tasks.length > 1 ? `${name} +${tasks.length - 1}` : name
+	if (label === '' || label.length > NAME_LENGTH) return ''
+	return tasks.length > 1 ? `${label} +${tasks.length - 1}` : label
 }
 
 // Owner, 2026-12-18: kept to one short line, since every session pays for it.
 const SHORT_LABELS = {
 	id: 'status-colors:short-labels',
-	text: 'Background command descriptions: a label of 16 letters or fewer, e.g. "Trim tests", "Max build".',
+	text: 'Background command descriptions: plain words, 16 letters or fewer, no file names, e.g. "MCP build", "Trim tests".',
 	scope: 'session',
 } as const
 
 // Text set inside the strip's SVG picture.
 const escapeXml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
 
+// Claude Code keeps a "monitor" running for every artifact page a chat has
+// published, re-started each time the chat resumes ("live updates for artifact
+// https://claude.ai/artifact/... (re-armed on session resume)"); nobody waits on it.
+const ARTIFACT_WATCHER = /^live updates for artifact\b/i
+
 const isSomethingToWaitOn = (task: BackgroundTask) => {
 	if (!isRunning(task)) return false
+	if (task.type === 'monitor' && ARTIFACT_WATCHER.test(task.description)) return false
 	// A monitor is Claude watching for something to finish: always waiting.
 	if (task.type === 'subagent' || task.type === 'workflow' || task.type === 'monitor') return true
 	if (task.type === 'shell') return BUILD_COMMAND.test(wordsOf(task))
@@ -380,6 +381,61 @@ const SHIMMER: Partial<Record<Status, Shimmer>> = {
 	waiting: { share: 0.35, litOpacity: 0.55, shortestSeconds: 5, longestSeconds: 11 },
 }
 
+// Owner, 2026-12-18: each time Claude finishes a message and the colour stays the
+// same, the stripes react once at the brightness the strip's own glow already
+// uses. After a shockwave and then a soft flutter, the owner asked for a shutter
+// "like how PolyPalette does it": PolyPalette's own chevron flicker, each stripe
+// starting at its own random moment. Owner, later that day: it, and the flicker
+// into a new colour, slow down over their life and fall off slowly; the first
+// steps are hard on-off, each later one takes more of its time to fade, and the
+// last ones fade fully on and off.
+const SETTLE_MS = 1600
+const SETTLE_STEPS = 8
+// Each step lasts this much longer than the one before.
+const SETTLE_SLOWING = 1.45
+// How lit the shutter comes on each time it comes on; it goes dark in between and at the end.
+const SHUTTER_PEAKS = [1, 0.8, 0.6, 0.4]
+const SHUTTER_SPREAD_MS = 300
+// A redraw after this does not replay it.
+const RIPPLE_SHOWS_MS = SHUTTER_SPREAD_MS + SETTLE_MS
+const RIPPLE_DEFAULT_LIT_OPACITY = 0.85
+
+// Owner, 2026-12-18: when the state changes, each stripe flickers from the old
+// colour into the new one on its own, at its own moment, in the same steps.
+// Owner, 2026-12-18: the full 1.6 s outstayed its welcome for a change of colour.
+const CHANGE_MS = 1000
+const CHANGE_SPREAD_MS = 300
+// The stripes are dealt at random into this many groups, each flickering at its
+// own moment: one flicker per stripe would not fit in the 131072 characters a
+// picture may hold. A stripe whose own glow is lit gets a shutter of its own.
+const CHANGE_GROUPS = 16
+const SHUTTER_GROUPS = 16
+const CHANGE_SHOWS_MS = CHANGE_SPREAD_MS + CHANGE_MS
+const PICTURE_LIMIT = 131072
+// The colour the strip had before the last change; '' when there is none to flicker from.
+let changedFromColor = ''
+
+// The settling flicker's moments: how far through its life each one is (0 to 1),
+// and which step's value it shows there (-1 is how it started). A step holds its
+// value, then changes to the next over the end part of the step that fades.
+const SETTLE_KEYS = (() => {
+	const first = (SETTLE_SLOWING - 1) / (SETTLE_SLOWING ** SETTLE_STEPS - 1)
+	const keys: { at: number; step: number }[] = [{ at: 0, step: -1 }]
+	let start = 0
+	for (let step = 0; step < SETTLE_STEPS; step++) {
+		const length = step === SETTLE_STEPS - 1 ? 1 - start : first * SETTLE_SLOWING ** step
+		const fades = 0.05 + 0.95 * (step / (SETTLE_STEPS - 1)) ** 1.5
+		if (start > (keys[keys.length - 1]?.at ?? 0) + 1e-6) keys.push({ at: start, step: step - 1 })
+		keys.push({ at: start + length * fades, step })
+		start += length
+	}
+	return keys
+})()
+// A number in as few characters as it can be written: 0.250 is ".25".
+const short = (value: number, places: number) => value.toFixed(places).replace(/0+$/, '').replace(/\.$/, '').replace(/^0\./, '.') || '0'
+const SETTLE_TIMES = SETTLE_KEYS.map((key) => short(key.at, 3)).join(';')
+const shutterLevel = (step: number) => (step >= 0 && step % 2 === 0 ? (SHUTTER_PEAKS[step / 2] ?? 0) : 0)
+
 // The same stripe gets the same timing on every redraw, so a resize does not
 // reshuffle it: a fixed scramble of its number, from 0 up to 1.
 const scramble = (seed: number) => {
@@ -390,6 +446,15 @@ const scramble = (seed: number) => {
 // When the colour last changed; the pulse runs out PULSE_SECONDS after it.
 let changedAtMs = 0
 
+// Owner, 2026-12-18: a new picture (a shutter, a change of colour, a resize)
+// must never restart the glow already playing. Every picture's clock starts at
+// 0, so each stripe's glow and pulse are started part way through, at where
+// they would be had they run since the session began: the clock time this
+// picture is drawn at.
+let drawnAtMs = 0
+// How far into the repeat a stripe is: a start `begin` seconds in, repeating every `every`.
+const intoRepeat = (seconds: number, begin: number, every: number) => (((seconds - begin) % every) + every) % every
+
 // Mixes a hex colour toward black; amount 0 keeps it, 1 is black.
 const darken = (hex: string, amount: number) => {
 	const channel = (at: number) =>
@@ -399,28 +464,111 @@ const darken = (hex: string, amount: number) => {
 	return `#${channel(1)}${channel(3)}${channel(5)}`
 }
 
-// One stripe of the hatch; `side` -1 is left of centre ("/"), 1 right ("\").
-const stripe = (side: number, index: number, color: string, pulseSeconds: number, shimmers: Shimmer | undefined, height = STRIP_HEIGHT) => {
+// What one stripe of the hatch is: where it sits, its own glow or pulse, and
+// how bright that glow is at any moment of this picture. `side` -1 is left of
+// centre ("/"), 1 right ("\\").
+const stripePlan = (side: number, index: number, pulseSeconds: number, shimmers: Shimmer | undefined, height: number) => {
 	const near = index * HATCH_PITCH
 	const far = near + STRIPE_WIDTH
 	const x = (at: number) => side * at
 	const points = `${x(near)},0 ${x(far)},0 ${x(far + height)},${height} ${x(near + height)},${height}`
 	// The outermost stripe of each wave lights first, the one by the word last.
 	const delayMs = (PULSE_WAVE_LENGTH - 1 - (index % PULSE_WAVE_LENGTH)) * 90
+	const seed = side * 1000 + index
+	const glow = shimmers ? shimmerTiming(seed, shimmers) : undefined
+	const drawnAt = drawnAtMs / 1000
+	const sinceChange = (drawnAtMs - changedAtMs) / 1000
+	const delay = delayMs / 1000
+	const pulseBegin = sinceChange < delay ? delay - sinceChange : -intoRepeat(sinceChange, delay, 1.5)
+	const glowBegin = glow ? -intoRepeat(drawnAt, glow.begin, glow.seconds) : 0
 	const pulse =
 		pulseSeconds > 0
-			? `<animate attributeName="fill-opacity" values="${HATCH_OPACITY};${PULSE_LIT_OPACITY};${HATCH_OPACITY}" keyTimes="0;0.12;0.3" calcMode="discrete" dur="1.5s" begin="${delayMs / 1000}s" end="${pulseSeconds}s" repeatCount="indefinite"/>`
-			: shimmers
-				? shimmer(side * 1000 + index, shimmers)
+			? `<animate attributeName="fill-opacity" values="${HATCH_OPACITY};${PULSE_LIT_OPACITY};${HATCH_OPACITY}" keyTimes="0;0.12;0.3" calcMode="discrete" dur="1.5s" begin="${pulseBegin.toFixed(2)}s" end="${pulseSeconds}s" repeatCount="indefinite"/>`
+			: glow
+				? `<animate attributeName="fill-opacity" values="${HATCH_OPACITY};${glow.lit};${HATCH_OPACITY};${HATCH_OPACITY}" keyTimes="0;0.25;0.5;1" dur="${glow.seconds.toFixed(2)}s" begin="${glowBegin.toFixed(2)}s" repeatCount="indefinite"/>`
 				: ''
-	return `<polygon points="${points}" fill="${color}" fill-opacity="${HATCH_OPACITY}">${pulse}</polygon>`
+	// The glow's own brightness `ms` into this picture.
+	const ambientAt = (ms: number) => {
+		const seconds = ms / 1000
+		if (pulseSeconds > 0) {
+			if (sinceChange + seconds < delay || seconds >= pulseSeconds) return HATCH_OPACITY
+			const phase = intoRepeat(sinceChange + seconds, delay, 1.5) / 1.5
+			return phase >= 0.12 && phase < 0.3 ? PULSE_LIT_OPACITY : HATCH_OPACITY
+		}
+		if (!glow) return HATCH_OPACITY
+		const phase = intoRepeat(drawnAt + seconds, glow.begin, glow.seconds) / glow.seconds
+		if (phase < 0.25) return HATCH_OPACITY + (glow.lit - HATCH_OPACITY) * (phase / 0.25)
+		if (phase < 0.5) return glow.lit - (glow.lit - HATCH_OPACITY) * ((phase - 0.25) / 0.25)
+		return HATCH_OPACITY
+	}
+	return { points, seed, pulse, ambientAt, steady: pulse === '' }
 }
 
-const shimmer = (seed: number, look: Shimmer) => {
-	if (scramble(seed) >= look.share) return ''
+// Owner, 2026-12-18: the shutter must not replace or reset the stripe's own
+// glow; where both light a stripe, the brighter of the two shows, never more
+// than the shutter's own top brightness. Drawn as a second copy of the stripe on
+// top, its opacity worked out at each moment so the two together come to the
+// brighter one.
+const shutterValues = (lit: number, beginMs: number, ambientAt: (ms: number) => number) =>
+	SETTLE_KEYS.map((key) => {
+		const level = shutterLevel(key.step)
+		const wanted = level === 0 ? 0 : HATCH_OPACITY + (lit - HATCH_OPACITY) * level
+		const ambient = ambientAt(beginMs + key.at * SETTLE_MS)
+		return short(wanted > ambient && ambient < 1 ? (wanted - ambient) / (1 - ambient) : 0, 2)
+	}).join(';')
+const settle = (attribute: string, values: string, beginMs: number, freeze = false, lifeMs = SETTLE_MS) =>
+	`<animate attributeName="${attribute}" values="${values}" keyTimes="${SETTLE_TIMES}" dur="${lifeMs / 1000}s" begin="${beginMs / 1000}s"${freeze ? ' fill="freeze"' : ''}/>`
+
+// One side of the hatch. With `changeFrom`, each group starts on the old colour,
+// flickers between the two at its own moment, and stays on the new. With
+// `ripple`, the shutter is drawn over it at that brightness.
+const hatchSide = (side: number, color: string, pulseSeconds: number, shimmers: Shimmer | undefined, height: number, ripple: number, changeFrom: string) => {
+	const plans = Array.from({ length: STRIPES_PER_SIDE }, (_, index) => stripePlan(side, index, pulseSeconds, shimmers, height))
+	let hatch = ''
+	if (changeFrom === '') {
+		for (const plan of plans) hatch += `<polygon points="${plan.points}" fill="${color}" fill-opacity="${HATCH_OPACITY}">${plan.pulse}</polygon>`
+	} else {
+		const groups: string[] = Array.from({ length: CHANGE_GROUPS }, () => '')
+		for (const plan of plans) {
+			const group = Math.floor(scramble(plan.seed * 17) * CHANGE_GROUPS)
+			groups[group] += `<polygon points="${plan.points}" fill-opacity="${HATCH_OPACITY}">${plan.pulse}</polygon>`
+		}
+		const colours = SETTLE_KEYS.map((key, at) => (at === SETTLE_KEYS.length - 1 || (key.step >= 0 && key.step % 2 === 0) ? color : changeFrom)).join(';')
+		hatch = groups
+			.map((stripes, group) => {
+				if (stripes === '') return ''
+				const beginMs = Math.round(((group + (side > 0 ? 0.5 : 0)) / CHANGE_GROUPS) * CHANGE_SPREAD_MS)
+				return `<g fill="${changeFrom}">${settle('fill', colours, beginMs, true, CHANGE_MS)}${stripes}</g>`
+			})
+			.join('')
+	}
+	if (ripple <= 0) return hatch
+	const shared: string[] = Array.from({ length: SHUTTER_GROUPS }, () => '')
+	let ownShutters = ''
+	const groupBegin = (group: number) => Math.round(((group + (side > 0 ? 0.5 : 0)) / SHUTTER_GROUPS) * SHUTTER_SPREAD_MS)
+	for (const plan of plans) {
+		const group = Math.floor(scramble(plan.seed * 19) * SHUTTER_GROUPS)
+		// A stripe whose glow stays dark while the shutter plays can share its group's.
+		const darkThrough = SETTLE_KEYS.every((key) => plan.ambientAt(groupBegin(group) + key.at * SETTLE_MS) < HATCH_OPACITY + 0.02)
+		if (plan.steady || darkThrough) shared[group] += `<polygon points="${plan.points}"/>`
+		else ownShutters += `<polygon points="${plan.points}" fill="${color}" fill-opacity="0">${settle('fill-opacity', shutterValues(ripple, groupBegin(group), plan.ambientAt), groupBegin(group))}</polygon>`
+	}
+	const steadyValues = (beginMs: number) => shutterValues(ripple, beginMs, () => HATCH_OPACITY)
+	return (
+		hatch +
+		shared
+			.map((stripes, group) =>
+				stripes === '' ? '' : `<g fill="${color}" fill-opacity="0">${settle('fill-opacity', steadyValues(groupBegin(group)), groupBegin(group))}${stripes}</g>`,
+			)
+			.join('') +
+		ownShutters
+	)
+}
+
+const shimmerTiming = (seed: number, look: Shimmer) => {
+	if (scramble(seed) >= look.share) return undefined
 	const seconds = look.shortestSeconds + scramble(seed + 1) * (look.longestSeconds - look.shortestSeconds)
-	const begin = scramble(seed + 2) * seconds
-	return `<animate attributeName="fill-opacity" values="${HATCH_OPACITY};${look.litOpacity};${HATCH_OPACITY};${HATCH_OPACITY}" keyTimes="0;0.25;0.5;1" dur="${seconds.toFixed(2)}s" begin="${begin.toFixed(2)}s" repeatCount="indefinite"/>`
+	return { seconds, begin: scramble(seed + 2) * seconds, lit: look.litOpacity }
 }
 
 // Bold 11px monospace with 1.4px tracking runs about 8px a letter.
@@ -445,19 +593,15 @@ const rightText = (text: string, color: string, ground: string) => {
 	)
 }
 
-const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, length: string, centre: string, rightWords = '') => {
+const flatStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, length: string, centre: string, rightWords = '', ripple = 0, changeFrom = '') => {
 	const word = look.label.toUpperCase()
 	const plateWidth = plateWidthOf(word)
 	const ground = darken(look.color, 0.85)
 	// With words at the right end, the word and the split of the hatch move left by
 	// half their plate, so on a narrow strip the two sit side by side, not on top.
 	const shift = rightWords === '' ? 0 : Math.round((rightPlateWidthOf(rightWords) + RIGHT_INSET) / 2)
-	let left = ''
-	let right = ''
-	for (let index = 0; index < STRIPES_PER_SIDE; index++) {
-		left += stripe(-1, index, look.color, pulseSeconds, shimmers)
-		right += stripe(1, index, look.color, pulseSeconds, shimmers)
-	}
+	const left = hatchSide(-1, look.color, pulseSeconds, shimmers, STRIP_HEIGHT, ripple, changeFrom)
+	const right = hatchSide(1, look.color, pulseSeconds, shimmers, STRIP_HEIGHT, ripple, changeFrom)
 	return (
 		`<rect width="${length}" height="${STRIP_HEIGHT}" fill="${ground}"/>` +
 		`<g transform="translate(${-shift} 0)">` +
@@ -502,7 +646,7 @@ const tersely = (text: string, letters: number) => {
 	return `${(atWord > room / 3 ? cut.slice(0, atWord) : cut).trimEnd()}…${more}`
 }
 
-const twoLineStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, job: string) => {
+const twoLineStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, job: string, ripple = 0, changeFrom = '') => {
 	const height = TWO_LINE_HEIGHT
 	const word = look.label.toUpperCase()
 	const textWidth = plateWidthOf(word) - 28
@@ -510,12 +654,8 @@ const twoLineStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | unde
 	const plateWidth = plateWidthOf(word)
 	const ground = darken(look.color, 0.85)
 	const wordColor = look.wordColor ?? '#e6e6e6'
-	let left = ''
-	let right = ''
-	for (let index = 0; index < STRIPES_PER_SIDE; index++) {
-		left += stripe(-1, index, look.color, pulseSeconds, shimmers, height)
-		right += stripe(1, index, look.color, pulseSeconds, shimmers, height)
-	}
+	const left = hatchSide(-1, look.color, pulseSeconds, shimmers, height, ripple, changeFrom)
+	const right = hatchSide(1, look.color, pulseSeconds, shimmers, height, ripple, changeFrom)
 	const barWidth = textWidth
 	return (
 		`<rect width="100%" height="${height}" fill="${ground}"/>` +
@@ -535,14 +675,28 @@ const twoLineStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | unde
 
 const stripHeightFor = (below: string) => (below === '' ? STRIP_HEIGHT : TWO_LINE_HEIGHT)
 
-const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, rightWords = '', below = '') =>
+// `ripple` is the brightness of a shutter to run once, 0 for none; `rippleId` makes
+// each one a new picture, so the app plays it again. `changeFrom` is the colour
+// the stripes flicker in from, '' for none; `changeId` does the same for it.
+const hatchedStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, rightWords = '', below = '', ripple = 0, rippleId = 0, changeFrom = '', changeId = 0): string => {
+	const picture = drawStrip(look, pulseSeconds, shimmers, rightWords, below, ripple, rippleId, changeFrom, changeId)
+	if (picture.length <= PICTURE_LIMIT) return picture
+	// Too big to be drawn at all: leave out the shutter first, then the colour flicker.
+	if (ripple > 0) return hatchedStrip(look, pulseSeconds, shimmers, rightWords, below, 0, 0, changeFrom, changeId)
+	return drawStrip(look, pulseSeconds, shimmers, rightWords, below, 0, 0, '', 0)
+}
+const drawStrip = (look: Look, pulseSeconds: number, shimmers: Shimmer | undefined, rightWords: string, below: string, ripple: number, rippleId: number, changeFrom: string, changeId: number) =>
 	`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${stripHeightFor(below)}">` +
+	(ripple > 0 ? `<!--ripple ${rippleId}-->` : '') +
+	(changeFrom !== '' ? `<!--change ${changeId}-->` : '') +
 	oddWidthNudge +
-	(below === '' ? flatStrip(look, pulseSeconds, shimmers, '100%', '50%', rightWords) : twoLineStrip(look, pulseSeconds, shimmers, below)) +
+	(below === '' ? flatStrip(look, pulseSeconds, shimmers, '100%', '50%', rightWords, ripple, changeFrom) : twoLineStrip(look, pulseSeconds, shimmers, below, ripple, changeFrom)) +
 	'</svg>'
 
 async function set($: EngineInterface, next: Status) {
-	if ((await read($, status)) === next) return
+	const previous = await read($, status)
+	if (previous === next) return
+	changedFromColor = LOOK[previous].color
 	changedAtMs = await $.clock.now()
 	await update($, status, () => next)
 }
@@ -596,6 +750,17 @@ export const register: Register = on => {
 			isPeerTurnWhileInactive = isPeer && (await read($, status)) === 'inactive'
 		}
 		return next(e)
+	})
+
+	// Claude finished a message (a reply, or a step between tool calls) on the main
+	// loop: the strip ripples once, unless the colour just changed.
+	on('turn.step', async function* ($, e, next) {
+		const result = yield* next(e)
+		if (e.agentId === undefined) {
+			const now = await $.clock.now()
+			await update($, rippleAt, () => now)
+		}
+		return result
 	})
 
 	on('turn.start', async ($, e, next) => {
@@ -754,13 +919,18 @@ export const register: Register = on => {
 				? Math.max(0, Math.round(PULSE_SECONDS - elapsedSeconds))
 				: 0
 			const shimmers = SHIMMER[current]
+			drawnAtMs = await $.clock.now()
+			const rippledAtMs = await read($, rippleAt)
+			const isRippling = rippledAtMs > changedAtMs && (await $.clock.now()) - rippledAtMs < RIPPLE_SHOWS_MS
+			const ripple = isRippling ? (shimmers?.litOpacity ?? RIPPLE_DEFAULT_LIT_OPACITY) : 0
+			const changeFrom = changedFromColor !== look.color && (await $.clock.now()) - changedAtMs < CHANGE_SHOWS_MS ? changedFromColor : ''
 			const strip = (isAnimated: boolean) => (
 				<Box flexDirection="column" flexGrow={1}>
 					<Svg
-						source={hatchedStrip(look, pulseSeconds, shimmers, rightWords, below)}
+						source={hatchedStrip(look, pulseSeconds, shimmers, rightWords, below, ripple, rippledAtMs, changeFrom, changedAtMs)}
 						alt={look.label}
 						height={stripHeightFor(below)}
-						isInteractive={isAnimated && (pulseSeconds > 0 || shimmers !== undefined) ? true : undefined}
+						isInteractive={isAnimated && (pulseSeconds > 0 || shimmers !== undefined || ripple > 0 || changeFrom !== '') ? true : undefined}
 					/>
 				</Box>
 			)
