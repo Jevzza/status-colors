@@ -198,7 +198,6 @@ test('a session with only a scheduled run to come waits on it, counting down', a
 	expect(strip?.props?.alt).toBe('Waiting on Schedule')
 	expect(String(strip?.props?.source)).toContain('>4:59</text>')
 	await ui.unmount()
-	// Something running in the background as well: that is what it waits on.
 	await ($ as any).turn.start({ turnId: 't2' })
 	await ($ as any).classic.Stop({ background_tasks: [{ type: 'subagent', status: 'running', description: 'Look' }], session_crons: crons })
 	await $.turn.complete({ answer: 'Started it.', reason: 'answer', durationMs: 1, isAborted: false, turnId: 't2' })
@@ -388,7 +387,6 @@ test('each message Claude finishes shutters the strip once, each stripe at its o
 	expect(shutters.length).toBeGreaterThan(10)
 	expect(shutters.every((one) => one.includes('dur="1.6s" begin="') && !one.includes('discrete'))).toBe(true)
 	expect(new Set(shutters.map((one) => one.match(/begin="([^"]*)"/)?.[1])).size).toBeGreaterThan(10)
-	// Each change starts as a near-instant switch and ends as a fade over a long step.
 	const times = (shutters[0]?.match(/keyTimes="([^"]*)"/)?.[1] ?? '').split(';').map(Number)
 	expect(times[0]).toBe(0)
 	expect(times[times.length - 1]).toBe(1)
@@ -431,7 +429,7 @@ test('a change of state flickers each stripe from the old colour into the new on
 	expect(newColour).not.toBe(oldColour)
 	const flickers = source.match(/<animate attributeName="fill" [^>]*\/>/g) ?? []
 	expect(flickers.length).toBeGreaterThan(20)
-	expect(source).toContain(`<g fill="${oldColour}"><animate attributeName="fill" values="${oldColour};${newColour};${newColour};${oldColour};`)
+	expect(source).toContain(`<g fill="${newColour}"><animate attributeName="fill" values="${oldColour};${newColour};${newColour};${oldColour};`)
 	expect(flickers.every((one) => one.includes(`;${newColour}" keyTimes=`) && !one.includes('discrete') && one.includes('dur="1s"') && one.includes('fill="freeze"'))).toBe(true)
 	expect(new Set(flickers.map((one) => one.match(/begin="([^"]*)"/)?.[1])).size).toBeGreaterThan(20)
 	await ui.unmount()

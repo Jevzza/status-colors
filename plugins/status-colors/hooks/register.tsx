@@ -7,23 +7,16 @@ const status = atom({ plugin: 'status-colors', key: 'status' } as const, 'inacti
 	shape: 'status-1',
 })
 
-// What the purple strip names it is waiting on: the first of these still running.
 const WAITING_ON = ['Build', 'Tests', 'Agent', 'Background Task'] as const
 type WaitingOn = (typeof WAITING_ON)[number]
 const waitingOn = atom({ plugin: 'status-colors', key: 'waitingOn' } as const, 'Background Task' as WaitingOn, {
 	shape: 'waiting-on-1',
 })
-// The job the purple strip counts, by its own description, shown at its right:
-// so a strip left purple says what Claude Code still lists as running.
 const waitingFor = atom({ plugin: 'status-colors', key: 'waitingFor' } as const, '', { shape: 'waiting-for-1' })
 
-// When the next scheduled run is due (0: none, or its timing could not be read),
-// and a counter bumped each second so the countdown redraws.
 const nextRunAt = atom({ plugin: 'status-colors', key: 'nextRunAt' } as const, 0, { shape: 'next-run-at-1' })
 const tick = atom({ plugin: 'status-colors', key: 'tick' } as const, 0, { shape: 'tick-1' })
 const rippleAt = atom({ plugin: 'status-colors', key: 'rippleAt' } as const, 0, { shape: 'ripple-at-1' })
-// Windows scheduled tasks this session created (schtasks /create,
-// Register-ScheduledTask); Windows is asked when each next runs.
 const windowsTasks = atom({ plugin: 'status-colors', key: 'windowsTasks' } as const, [] as readonly string[], {
 	shape: 'windows-tasks-1',
 })
@@ -33,27 +26,17 @@ type Look = { color: string; label: string; wordColor?: string }
 const LOOK: Record<Status, Look> = {
 	working: { color: '#404040', label: 'Working' },
 	error: { color: '#ef4937', label: 'Error' },
-	// An error that is the account's usage limit: the same red, saying why.
 	usage: { color: '#ef4937', label: 'Usage Limit Reached' },
-	// Nothing moves until you act outside the chat: a permission was refused,
-	// a sign-in is needed. The error's red.
 	blocked: { color: '#ef4937', label: 'Blocked' },
 	ready: { color: '#8faf20', label: 'Ready' },
 	question: { color: '#e5af0f', label: 'Question' },
-	// A build, test, agent or other job still running in the background; the
-	// label names which (see WAITING_ON).
 	waiting: { color: '#a778d6', label: 'Waiting on Background Task' },
-	// Work was handed to another Claude session and its reply has not come back.
 	handover: { color: '#c2722e', label: 'Waiting on Session' },
-	// Nothing runs; the session comes back by itself at its next scheduled run
-	// (/loop, a timed wake-up, a scheduled task). A countdown sits at the right.
 	scheduled: { color: '#b08a3e', label: 'Waiting on Schedule' },
-	// A program was launched and left running for you to look at.
 	review: { color: '#1ec8c8', label: 'Review' },
 	// The reply hands you something to try by hand. Hot magenta, unlike every
 	// other state.
 	testing: { color: '#ff2d95', label: 'Ready for User Testing' },
-	// A Ready you have dealt with: a dull blue, the word dim.
 	inactive: { color: '#3d5a7a', label: 'Inactive', wordColor: '#808080' },
 }
 
@@ -65,14 +48,10 @@ const PUSH_FAILED = /\[(rejected|remote rejected)\]|\bfatal:|\berror: failed to 
 const pushWentThrough = (ran: { deny?: string; isError?: boolean; text?: string }) =>
 	ran.deny === undefined && ran.isError !== true && !PUSH_FAILED.test(ran.text ?? '')
 
-// Set when the turn ends with a build, check or agent still running.
 let isWaitingOnBackground = false
 
-// Set when the turn ends with a scheduled run still to come.
 let isWaitingOnSchedule = false
 
-// One field of a cron schedule ("*", "*/5", "1-5", "0,30", "10-50/10") as the
-// set of values it allows, from `low` to `high`; undefined if it can't be read.
 const cronField = (field: string, low: number, high: number): Set<number> | undefined => {
 	const allowed = new Set<number>()
 	for (const part of field.split(',')) {
@@ -87,8 +66,6 @@ const cronField = (field: string, low: number, high: number): Set<number> | unde
 	return allowed
 }
 
-// The first minute after `afterMs` that a five-field cron schedule ("30 14 * * 1-5")
-// runs, in local time; undefined if it can't be read or nothing comes within a year.
 const nextCronRun = (schedule: string, afterMs: number): number | undefined => {
 	const [minuteField, hourField, dayField, monthField, weekdayField, ...extra] = schedule.trim().split(/\s+/)
 	if (weekdayField === undefined || extra.length > 0) return undefined
@@ -191,7 +168,6 @@ const nextWindowsRun = async ($: EngineInterface): Promise<number | undefined> =
 // unnamed job and a scheduled run is to come: the schedule is what is shown.
 let hidBackgroundTask = false
 
-// Time left to the next run: "12:04", or "1:12:04" from an hour up.
 const countdown = (msLeft: number) => {
 	const seconds = Math.max(0, Math.ceil(msLeft / 1000))
 	const hours = Math.floor(seconds / 3600)
@@ -200,7 +176,6 @@ const countdown = (msLeft: number) => {
 	return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
 }
 
-// Set when the turn ends with a program launched and left open to look at.
 let isLeftForReview = false
 
 // Set when another session's message wakes a session that was Inactive: the
@@ -219,7 +194,6 @@ const ASKS_FOR_TESTING =
 const SAYS_BLOCKED =
 	/\b((I'm|I am|I'm still|I am still|still|currently) blocked (on|by)|blocked until|(can't|cannot|can not) (continue|go on|proceed) (until|without)|needs? (you|your) to (sign in|log in|approve|allow|run|authori[sz]e)|was (denied|blocked) by the permission)/i
 
-// Set when the turn died on the account's usage limit.
 let hitUsageLimit = false
 const USAGE_ERRORS = ['rate_limit', 'billing_error']
 
@@ -324,7 +298,6 @@ const SHORT_LABELS = {
 	scope: 'session',
 } as const
 
-// Text set inside the strip's SVG picture.
 const escapeXml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
 
 // Claude Code keeps a "monitor" running for every artifact page a chat has
@@ -341,7 +314,6 @@ const isSomethingToWaitOn = (task: BackgroundTask) => {
 	return false
 }
 
-// A program launched and left running that is not a build: left open to look at.
 const isLeftOpen = (task: BackgroundTask) =>
 	isRunning(task) && task.type === 'shell' && !isSomethingToWaitOn(task) && LAUNCHED_PROGRAM.test(task.command ?? '')
 
@@ -391,9 +363,7 @@ const SHIMMER: Partial<Record<Status, Shimmer>> = {
 // last ones fade fully on and off.
 const SETTLE_MS = 1600
 const SETTLE_STEPS = 8
-// Each step lasts this much longer than the one before.
 const SETTLE_SLOWING = 1.45
-// How lit the shutter comes on each time it comes on; it goes dark in between and at the end.
 const SHUTTER_PEAKS = [1, 0.8, 0.6, 0.4]
 const SHUTTER_SPREAD_MS = 300
 // A redraw after this does not replay it.
@@ -412,12 +382,8 @@ const CHANGE_GROUPS = 16
 const SHUTTER_GROUPS = 16
 const CHANGE_SHOWS_MS = CHANGE_SPREAD_MS + CHANGE_MS
 const PICTURE_LIMIT = 131072
-// The colour the strip had before the last change; '' when there is none to flicker from.
 let changedFromColor = ''
 
-// The settling flicker's moments: how far through its life each one is (0 to 1),
-// and which step's value it shows there (-1 is how it started). A step holds its
-// value, then changes to the next over the end part of the step that fades.
 const SETTLE_KEYS = (() => {
 	const first = (SETTLE_SLOWING - 1) / (SETTLE_SLOWING ** SETTLE_STEPS - 1)
 	const keys: { at: number; step: number }[] = [{ at: 0, step: -1 }]
@@ -431,7 +397,6 @@ const SETTLE_KEYS = (() => {
 	}
 	return keys
 })()
-// A number in as few characters as it can be written: 0.250 is ".25".
 const short = (value: number, places: number) => value.toFixed(places).replace(/0+$/, '').replace(/\.$/, '').replace(/^0\./, '.') || '0'
 const SETTLE_TIMES = SETTLE_KEYS.map((key) => short(key.at, 3)).join(';')
 const shutterLevel = (step: number) => (step >= 0 && step % 2 === 0 ? (SHUTTER_PEAKS[step / 2] ?? 0) : 0)
@@ -443,7 +408,6 @@ const scramble = (seed: number) => {
 	return x - Math.floor(x)
 }
 
-// When the colour last changed; the pulse runs out PULSE_SECONDS after it.
 let changedAtMs = 0
 
 // Owner, 2026-12-18: a new picture (a shutter, a change of colour, a resize)
@@ -452,10 +416,8 @@ let changedAtMs = 0
 // they would be had they run since the session began: the clock time this
 // picture is drawn at.
 let drawnAtMs = 0
-// How far into the repeat a stripe is: a start `begin` seconds in, repeating every `every`.
 const intoRepeat = (seconds: number, begin: number, every: number) => (((seconds - begin) % every) + every) % every
 
-// Mixes a hex colour toward black; amount 0 keeps it, 1 is black.
 const darken = (hex: string, amount: number) => {
 	const channel = (at: number) =>
 		Math.round(parseInt(hex.slice(at, at + 2), 16) * (1 - amount))
@@ -464,15 +426,11 @@ const darken = (hex: string, amount: number) => {
 	return `#${channel(1)}${channel(3)}${channel(5)}`
 }
 
-// What one stripe of the hatch is: where it sits, its own glow or pulse, and
-// how bright that glow is at any moment of this picture. `side` -1 is left of
-// centre ("/"), 1 right ("\\").
 const stripePlan = (side: number, index: number, pulseSeconds: number, shimmers: Shimmer | undefined, height: number) => {
 	const near = index * HATCH_PITCH
 	const far = near + STRIPE_WIDTH
 	const x = (at: number) => side * at
 	const points = `${x(near)},0 ${x(far)},0 ${x(far + height)},${height} ${x(near + height)},${height}`
-	// The outermost stripe of each wave lights first, the one by the word last.
 	const delayMs = (PULSE_WAVE_LENGTH - 1 - (index % PULSE_WAVE_LENGTH)) * 90
 	const seed = side * 1000 + index
 	const glow = shimmers ? shimmerTiming(seed, shimmers) : undefined
@@ -487,7 +445,6 @@ const stripePlan = (side: number, index: number, pulseSeconds: number, shimmers:
 			: glow
 				? `<animate attributeName="fill-opacity" values="${HATCH_OPACITY};${glow.lit};${HATCH_OPACITY};${HATCH_OPACITY}" keyTimes="0;0.25;0.5;1" dur="${glow.seconds.toFixed(2)}s" begin="${glowBegin.toFixed(2)}s" repeatCount="indefinite"/>`
 				: ''
-	// The glow's own brightness `ms` into this picture.
 	const ambientAt = (ms: number) => {
 		const seconds = ms / 1000
 		if (pulseSeconds > 0) {
@@ -519,9 +476,6 @@ const shutterValues = (lit: number, beginMs: number, ambientAt: (ms: number) => 
 const settle = (attribute: string, values: string, beginMs: number, freeze = false, lifeMs = SETTLE_MS) =>
 	`<animate attributeName="${attribute}" values="${values}" keyTimes="${SETTLE_TIMES}" dur="${lifeMs / 1000}s" begin="${beginMs / 1000}s"${freeze ? ' fill="freeze"' : ''}/>`
 
-// One side of the hatch. With `changeFrom`, each group starts on the old colour,
-// flickers between the two at its own moment, and stays on the new. With
-// `ripple`, the shutter is drawn over it at that brightness.
 const hatchSide = (side: number, color: string, pulseSeconds: number, shimmers: Shimmer | undefined, height: number, ripple: number, changeFrom: string) => {
 	const plans = Array.from({ length: STRIPES_PER_SIDE }, (_, index) => stripePlan(side, index, pulseSeconds, shimmers, height))
 	let hatch = ''
@@ -538,7 +492,7 @@ const hatchSide = (side: number, color: string, pulseSeconds: number, shimmers: 
 			.map((stripes, group) => {
 				if (stripes === '') return ''
 				const beginMs = Math.round(((group + (side > 0 ? 0.5 : 0)) / CHANGE_GROUPS) * CHANGE_SPREAD_MS)
-				return `<g fill="${changeFrom}">${settle('fill', colours, beginMs, true, CHANGE_MS)}${stripes}</g>`
+				return `<g fill="${color}">${settle('fill', colours, beginMs, true, CHANGE_MS)}${stripes}</g>`
 			})
 			.join('')
 	}
@@ -701,7 +655,6 @@ async function set($: EngineInterface, next: Status) {
 	await update($, status, () => next)
 }
 
-// A Ready nobody has touched for an hour goes Inactive by itself.
 const READY_EXPIRES_MS = 60 * 60 * 1000
 const READY_CHECK_MS = 60 * 1000
 
@@ -724,7 +677,6 @@ export const register: Register = on => {
 				}
 			})()
 		})
-		// The countdown redraws once a second, only while it shows.
 		$.clock.every(1000, () => {
 			void (async () => {
 				if ((await read($, status)) !== 'scheduled' || (await read($, nextRunAt)) === 0) return
@@ -744,7 +696,6 @@ export const register: Register = on => {
 			if (sender !== undefined) pendingHandovers.delete(sender)
 			else pendingHandovers.delete(pendingHandovers.keys().next().value as string)
 		}
-		// You typed in the session: you are here, nothing is waited on.
 		if (YOUR_ORIGINS.includes(e.origin.kind)) pendingHandovers.clear()
 		if (e.turnId === undefined) {
 			isPeerTurnWhileInactive = isPeer && (await read($, status)) === 'inactive'
@@ -752,8 +703,6 @@ export const register: Register = on => {
 		return next(e)
 	})
 
-	// Claude finished a message (a reply, or a step between tool calls) on the main
-	// loop: the strip ripples once, unless the colour just changed.
 	on('turn.step', async function* ($, e, next) {
 		const result = yield* next(e)
 		if (e.agentId === undefined) {
@@ -779,9 +728,6 @@ export const register: Register = on => {
 	on('classic.Stop', async ($, e, next) => {
 		const tasks = e.background_tasks ?? []
 		isWaitingOnBackground = tasks.some(isSomethingToWaitOn)
-		// A scheduled run still to come (/loop, a timed wake-up, a scheduled task):
-		// the session comes back by itself. The soonest one is counted down to.
-		// A Windows scheduled task the session created counts too.
 		const crons = e.session_crons ?? []
 		const now = await $.clock.now()
 		const runs = crons.map((cron) => nextCronRun(cron.schedule, now)).filter((run): run is number => run !== undefined)
@@ -809,7 +755,6 @@ export const register: Register = on => {
 		return next(e)
 	})
 
-	// A turn that died on an API error; the usage limit gets its own words.
 	on('classic.StopFailure', async ($, e, next) => {
 		if (USAGE_ERRORS.includes(e.error)) {
 			hitUsageLimit = true
